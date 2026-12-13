@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -13,15 +16,30 @@ namespace RobloxMultiHub
         public string Current = "";
         public string Url = "";
         public string Error = "";
+        public string ExeUrl = "";          // the release's RobloxMultiHub.exe
+        public string HashUrl = "";         // the release's RobloxMultiHub.exe.sha256
+        public long ExeSize;
+
+        // True when the release carries both files, so "Update now" can download and check the exe.
+        public bool CanSelfUpdate { get { return ExeUrl.Length > 0 && HashUrl.Length > 0; } }
     }
 
-    // Phase 1 update check: ask GitHub for the latest release and compare version numbers. It only
-    // READS a version and, when a newer one exists, points you at the download page - it never
-    // downloads or replaces anything itself, so it adds no "downloader" behaviour for antivirus to flag.
+    // Update check + "Update now". The check only READS the latest release from GitHub. Nothing is downloaded or
+    // replaced unless you click "Update now": then the release's RobloxMultiHub.exe is downloaded, its SHA-256 is
+    // compared with the release's .sha256 file, and only a matching file replaces the running exe (the old one
+    // is kept as RobloxMultiHub.exe.old until the next start). The hash comes from the same release, so it catches a
+    // broken or cut-off download, not a tampered release: that would need a code signature.
     public static class Updater
     {
-        public const string LatestApi = "https://api.github.com/repos/Roblox-MultiHub/Roblox-MultiHub/releases/latest";
-        public const string ReleasesPage = "https://github.com/Roblox-MultiHub/Roblox-MultiHub/releases/latest";
+        public const string Repo = "d4vucat/Roblox-MultiHub";
+        public const string LatestApi = "https://api.github.com/repos/" + Repo + "/releases/latest";
+        public const string ReleasesPage = "https://github.com/" + Repo + "/releases/latest";
+        public const string ExeAsset = "RobloxMultiHub.exe";
+        public const string HashAsset = "RobloxMultiHub.exe.sha256";
+
+        // Downloads are only accepted from this release area (a field so tests can point it at a local server).
+        public static string AllowedDownloadPrefix = "https://github.com/" + Repo + "/releases/download/";
+        const long MaxExeBytes = 80L * 1024 * 1024;
 
         static readonly HttpClient Http = new HttpClient();
         static Updater()
@@ -47,17 +65,39 @@ namespace RobloxMultiHub
             try
             {
                 string json = await Http.GetStringAsync(LatestApi);
-                object o = Json.Parse(json);
-                string tag = Json.Str(o, "tag_name");
-                string url = Json.Str(o, "html_url");
-                info.Latest = (tag ?? "").TrimStart('v', 'V').Trim();
-                if (!string.IsNullOrEmpty(url)) info.Url = url;
-                info.Available = IsNewer(info.Latest, info.Current);
+                info = ParseRelease(json, info.Current);
             }
             catch (Exception ex)
             {
                 info.Error = ex.Message;
                 Log.Error("Updater", ex);
+            }
+            return info;
+        }
+
+        // Reads GitHub's "latest release" JSON: version, page, and the exe + hash assets.
+        public static UpdateInfo ParseRelease(string json, string current)
+        {
+            UpdateInfo info = new UpdateInfo();
+            info.Current = current;
+            info.Url = ReleasesPage;
+            object o = Json.Parse(json);
+            string tag = Json.Str(o, "tag_name");
+            string url = Json.Str(o, "html_url");
+            info.Latest = (tag ?? "").TrimStart('v', 'V').Trim();
+            if (!string.IsNullOrEmpty(url)) info.Url = url;
+            info.Available = IsNewer(info.Latest, info.Current);
+            foreach (object asset in Json.Arr(Json.Get(o, "assets")))
+            {
+                string name = Json.Str(asset, "name");
+                string dl = Json.Str(asset, "browser_download_url");
+                if (name == ExeAsset)
+                {
+                    info.ExeUrl = dl;
+                    long size;
+                    if (long.TryParse(Json.Str(asset, "size"), out size)) info.ExeSize = size;
+                }
+                else if (name == HashAsset) info.HashUrl = dl;
             }
             return info;
         }
@@ -89,6 +129,163 @@ namespace RobloxMultiHub
                 if (a[i] < b[i]) return false;
             }
             return false;
+        }
+
+        // The hash out of a "sha256sum" style file ("<64 hex>  RobloxMultiHub.exe"), lower case, or null.
+        public static string ParseSha256(string text)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length > 4096) return null;
+            string[] parts = text.Split(new char[] { ' ', '\t', '\r', '\n', '*' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return null;
+            string first = parts[0];
+            if (first.Length != 64) return null;
+            foreach (char c in first) if (!Uri.IsHexDigit(c)) return null;
+            return first.ToLowerInvariant();
+        }
+
+        static HttpClient NewDownloadClient()
+        {
+            HttpClient c = new HttpClient();
+            c.Timeout = TimeSpan.FromMinutes(5);
+            try { c.DefaultRequestHeaders.UserAgent.ParseAdd("RobloxMultiHub"); } catch (Exception) { }
+            return c;
+        }
+
+        public static void Discard(string file)
+        {
+            try { if (File.Exists(file)) File.Delete(file); } catch (Exception) { }
+        }
+
+        static bool LooksLikeExe(string file)
+        {
+            try
+            {
+                using (FileStream fs = File.OpenRead(file))
+                    return fs.ReadByte() == 'M' && fs.ReadByte() == 'Z';
+            }
+            catch (Exception) { return false; }
+        }
+
+        // Downloads the release exe to 'newFile' and checks it against the release's .sha256 file.
+        // Returns null when the file is good, otherwise a message; a failed download leaves nothing behind.
+        public static async Task<string> DownloadVerified(UpdateInfo u, string newFile, Action<int> progress)
+        {
+            if (u == null || !u.CanSelfUpdate) return "This release does not have an exe and a .sha256 file to download.";
+            if (!u.ExeUrl.StartsWith(AllowedDownloadPrefix, StringComparison.OrdinalIgnoreCase)
+                || !u.HashUrl.StartsWith(AllowedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
+                return "The download address is not on the " + Repo + " releases page, so it was not used.";
+            bool good = false;
+            try
+            {
+                using (HttpClient http = NewDownloadClient())
+                {
+                    string expected = ParseSha256(await http.GetStringAsync(u.HashUrl));
+                    if (expected == null) return "The release's .sha256 file does not contain a valid SHA-256 hash.";
+                    Discard(newFile);
+
+                    long total = u.ExeSize;
+                    long done = 0;
+                    string actual;
+                    using (HttpResponseMessage resp = await http.GetAsync(u.ExeUrl, HttpCompletionOption.ResponseHeadersRead))
+                    {
+                        resp.EnsureSuccessStatusCode();
+                        if (resp.Content.Headers.ContentLength.HasValue) total = resp.Content.Headers.ContentLength.Value;
+                        if (total > MaxExeBytes) return "The download is larger than expected, so it was not used.";
+                        using (Stream src = await resp.Content.ReadAsStreamAsync())
+                        using (FileStream dst = new FileStream(newFile, FileMode.Create, FileAccess.Write, FileShare.None))
+                        using (SHA256 sha = SHA256.Create())
+                        {
+                            byte[] buf = new byte[81920];
+                            int last = -1;
+                            int n;
+                            while ((n = await src.ReadAsync(buf, 0, buf.Length)) > 0)
+                            {
+                                done += n;
+                                if (done > MaxExeBytes) return "The download is larger than expected, so it was not used.";
+                                sha.TransformBlock(buf, 0, n, null, 0);
+                                await dst.WriteAsync(buf, 0, n);
+                                if (progress != null && total > 0)
+                                {
+                                    int pct = (int)(done * 100 / total);
+                                    if (pct != last) { last = pct; progress(pct); }
+                                }
+                            }
+                            sha.TransformFinalBlock(buf, 0, 0);
+                            actual = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
+                        }
+                    }
+
+                    if (actual != expected)
+                        return "The downloaded file does not match the release's SHA-256 (expected " + expected.Substring(0, 12) + "..., got " + actual.Substring(0, 12) + "...).";
+                    if (u.ExeSize > 0 && done != u.ExeSize)
+                        return "The downloaded file has the wrong size (" + done + " bytes, the release says " + u.ExeSize + ").";
+                    if (done < 50 * 1024 || !LooksLikeExe(newFile))
+                        return "The downloaded file is not a Windows program.";
+                    good = true;
+                    return null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Updater download", ex);
+                return "Download failed: " + ex.Message;
+            }
+            finally
+            {
+                if (!good) Discard(newFile);
+            }
+        }
+
+        // Puts the downloaded file in place of the running exe. Windows lets a running exe be RENAMED (not
+        // overwritten), so: exe -> exe.old, then new -> exe. Returns null on success, otherwise a message;
+        // on a failure the original exe is back where it was.
+        public static string SwapIn(string currentExe, string newFile)
+        {
+            string old = currentExe + ".old";
+            try { if (File.Exists(old)) File.Delete(old); }
+            catch (Exception ex) { return "Could not remove the previous backup (" + old + "): " + ex.Message; }
+            try { File.Move(currentExe, old); }
+            catch (Exception ex) { return "Could not rename the running exe (is its folder read-only?): " + ex.Message; }
+            try { File.Move(newFile, currentExe); }
+            catch (Exception ex)
+            {
+                try { File.Move(old, currentExe); } catch (Exception) { }
+                return "Could not put the new exe in place: " + ex.Message;
+            }
+            return null;
+        }
+
+        // Starts the (new) exe and tells it which process to wait for. Returns null on success, otherwise a message.
+        public static string StartNew(string exe)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(exe, "--updated " + Process.GetCurrentProcess().Id);
+                psi.UseShellExecute = false;
+                psi.WorkingDirectory = Path.GetDirectoryName(exe);
+                using (Process p = Process.Start(psi)) { }
+                return null;
+            }
+            catch (Exception ex) { return ex.Message; }
+        }
+
+        // First thing at startup: a copy started by "Update now" waits until the old copy has finished closing.
+        public static void WaitForPreviousCopy(string[] args)
+        {
+            int i = Array.IndexOf(args, "--updated");
+            int pid;
+            if (i < 0 || i + 1 >= args.Length || !int.TryParse(args[i + 1], out pid)) return;
+            try { using (Process p = Process.GetProcessById(pid)) p.WaitForExit(45000); }
+            catch (Exception) { }
+        }
+
+        public static void CleanupAfterUpdate() { CleanupAfterUpdate(Application.ExecutablePath); }
+
+        // Removes the leftovers of an update: the renamed old exe and a downloaded file that was never used.
+        public static void CleanupAfterUpdate(string exe)
+        {
+            Discard(exe + ".old");
+            Discard(exe + ".new");
         }
     }
 }

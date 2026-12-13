@@ -95,12 +95,14 @@ namespace RobloxMultiHub
                 "Leave this empty and MultiHub finds Roblox by itself: first through the roblox-player: link that Windows has registered, then the Versions folders in %LocalAppData%\\Roblox and Program Files.\n\n"
                 + "If your Roblox lives somewhere else (a custom or portable install, another drive, a bootstrapper's own folder), choose it here. You can pick RobloxPlayerBeta.exe, the folder it is in, or a Roblox / Versions folder (the newest version inside is used).\n\n"
                 + "The custom location is used to start Roblox with the 'Direct' launch method and to write the graphics settings. With the 'roblox-player link' method Windows decides which Roblox opens, so Direct is only needed when your custom install is not the one Windows has registered. Roblox can ask accounts started with Direct to prove they are human, so keep the delay between accounts at 6+ seconds.\n\n"
+                + "'Scan for installs...' lists the Roblox installs found on this PC (the registered one, bootstrapper copies, other drives) so you can pick one. A single account can also have its own Roblox location: Edit account > Roblox location. Such an account is always started with Direct.\n\n"
                 + "If the path cannot be used, MultiHub falls back to auto-detect and says so in the line below.",
                 Ui.Fld("Roblox location", 130), tbRobloxPath,
                 Ui.Btn("Clear", 70, delegate { tbRobloxPath.Text = ""; OnRobloxPathChanged(); }, ""));
             p.Row(
-                Ui.Btn("Choose RobloxPlayerBeta.exe...", 230, delegate { PickRobloxExe(); }, ""),
-                Ui.Btn("Choose folder...", 150, delegate { PickRobloxFolder(); }, ""));
+                Ui.Btn("Choose exe...", 130, delegate { PickRobloxExe(); }, ""),
+                Ui.Btn("Choose folder...", 140, delegate { PickRobloxFolder(); }, ""),
+                Ui.Btn("Scan for installs...", 170, delegate { ScanForRoblox(); }, ""));
             lblRobloxPathStatus = Ui.Lbl("", "muted");
             lblRobloxPathStatus.AutoSize = false;
             lblRobloxPathStatus.AutoEllipsis = true;
@@ -315,8 +317,8 @@ namespace RobloxMultiHub
 
             p.Section("Updates");
             chkCheckUpdates = Ui.Chk("Check for a new version when MultiHub starts", S.CheckUpdates, null);
-            p.Opt("Notifies about updates; never downloads.",
-                "When the app starts it asks GitHub once what the latest released version is. If that is newer than the version you have, you get a short notice with a button to open the download page. It only reads a version number; it never downloads or replaces the app on its own, so it is completely safe. Turn it off to never check.",
+            p.Opt("Tells you about updates; downloads only if you say Yes.",
+                "When the app starts it asks GitHub once what the latest released version is. If that is newer than the version you have, you get a question: Yes = Update now, No = open the download page, Cancel = not now. Checking only reads a version number. Nothing is downloaded or replaced unless you answer Yes: then MultiHub downloads RobloxMultiHub.exe from the release, compares its SHA-256 with the release's .sha256 file, swaps the exe and restarts (the old exe is kept as RobloxMultiHub.exe.old until the next start). Restarting closes every Roblox window. The hash only catches a broken download, not a tampered release. Turn the check off to never look.",
                 chkCheckUpdates);
             p.Opt("Check right now.",
                 "Asks GitHub for the latest version immediately and tells you whether you are up to date.",
@@ -481,7 +483,7 @@ namespace RobloxMultiHub
             {
                 string auto = Launcher.FindRobloxExe();
                 return auto == null
-                    ? "Auto-detect: Roblox was not found. Install Roblox, or choose where it is installed."
+                    ? "Auto-detect: Roblox was not found. Click 'Scan for installs...' (start your Roblox first so it can be spotted), or choose where it is installed."
                     : "Auto-detect: " + auto;
             }
             string why;
@@ -500,39 +502,26 @@ namespace RobloxMultiHub
 
         void PickRobloxExe()
         {
-            using (OpenFileDialog d = new OpenFileDialog())
-            {
-                d.Title = "Choose RobloxPlayerBeta.exe";
-                d.Filter = "Roblox player (RobloxPlayerBeta.exe)|RobloxPlayerBeta.exe|Programs (*.exe)|*.exe|All files|*.*";
-                try
-                {
-                    string cur = tbRobloxPath.Text.Trim().Trim('"');
-                    if (Directory.Exists(cur)) d.InitialDirectory = cur;
-                    else if (File.Exists(cur)) d.InitialDirectory = Path.GetDirectoryName(cur);
-                }
-                catch (Exception) { }
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                tbRobloxPath.Text = d.FileName;
-                OnRobloxPathChanged();
-            }
+            string p = Dialogs.PickRobloxFile(this, tbRobloxPath.Text);
+            if (p == null) return;
+            tbRobloxPath.Text = p;
+            OnRobloxPathChanged();
         }
 
         void PickRobloxFolder()
         {
-            using (FolderBrowserDialog d = new FolderBrowserDialog())
-            {
-                d.Description = "Choose the folder that contains RobloxPlayerBeta.exe, or a Roblox / Versions folder.";
-                d.ShowNewFolderButton = false;
-                try
-                {
-                    string cur = tbRobloxPath.Text.Trim().Trim('"');
-                    if (Directory.Exists(cur)) d.SelectedPath = cur;
-                }
-                catch (Exception) { }
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                tbRobloxPath.Text = d.SelectedPath;
-                OnRobloxPathChanged();
-            }
+            string p = Dialogs.PickRobloxFolder(this, tbRobloxPath.Text);
+            if (p == null) return;
+            tbRobloxPath.Text = p;
+            OnRobloxPathChanged();
+        }
+
+        void ScanForRoblox()
+        {
+            string p = Dialogs.ScanAndPickRoblox(this);
+            if (p == null) return;
+            tbRobloxPath.Text = p;
+            OnRobloxPathChanged();
         }
 
         void SendWebhookTest()
@@ -692,6 +681,8 @@ namespace RobloxMultiHub
             catch (Exception ex) { AddLog("Could not open the " + what + ": " + ex.Message); }
         }
 
+        bool updating;
+
         // Quiet check at startup: only says something when a newer version exists.
         async void CheckUpdatesOnStartup()
         {
@@ -699,13 +690,7 @@ namespace RobloxMultiHub
             {
                 UpdateInfo u = await Updater.Check();
                 if (IsDisposed || !u.Available) return;
-                AddLog("Update available: v" + u.Latest + " (you have v" + u.Current + ").");
-                if (MessageBox.Show(this,
-                        "A newer version of Roblox MultiHub is available:\r\n\r\n" +
-                        "    v" + u.Latest + "   (you have v" + u.Current + ")\r\n\r\n" +
-                        "Open the download page now? Nothing is downloaded automatically.",
-                        "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                    OpenLink(u.Url, "download page");
+                OfferUpdate(u);
             }
             catch (Exception ex) { Log.Error("CheckUpdatesOnStartup", ex); }
         }
@@ -721,18 +706,88 @@ namespace RobloxMultiHub
                 MessageBox.Show(this, "Could not check for updates right now:\r\n" + u.Error, "Check for updates", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            if (u.Available)
-            {
-                AddLog("Update available: v" + u.Latest + " (you have v" + u.Current + ").");
-                if (MessageBox.Show(this,
-                        "A newer version is available:\r\n\r\n    v" + u.Latest + "   (you have v" + u.Current + ")\r\n\r\nOpen the download page now?",
-                        "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                    OpenLink(u.Url, "download page");
-            }
+            if (u.Available) OfferUpdate(u);
             else
             {
                 AddLog("You are up to date (v" + u.Current + ").");
                 MessageBox.Show(this, "You already have the latest version (v" + u.Current + ").", "Check for updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        // The "new version" question. Nothing is downloaded unless you answer Yes.
+        void OfferUpdate(UpdateInfo u)
+        {
+            if (updating) return;
+            AddLog("Update available: v" + u.Latest + " (you have v" + u.Current + ").");
+            string head = "A newer version is available:\r\n\r\n    v" + u.Latest + "   (you have v" + u.Current + ")\r\n\r\n";
+            if (!u.CanSelfUpdate)
+            {
+                if (MessageBox.Show(this, head + "Open the download page now?", "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    OpenLink(u.Url, "download page");
+                return;
+            }
+            int running = Launcher.RobloxPids().Count;
+            DialogResult r = MessageBox.Show(this,
+                head +
+                "YES  -  Update now: download RobloxMultiHub.exe from GitHub, check its SHA-256 against the release, then restart MultiHub. " +
+                "Restarting closes every Roblox window" + (running > 0 ? " (" + running + " running now)" : "") + ", and if your accounts file has a password you will be asked for it again.\r\n\r\n" +
+                "NO  -  open the download page instead\r\n" +
+                "CANCEL  -  not now",
+                "Update available", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+            if (r == DialogResult.Yes) UpdateNow(u);
+            else if (r == DialogResult.No) OpenLink(u.Url, "download page");
+        }
+
+        // Download -> verify -> swap the exe -> start the new copy -> close this one.
+        async void UpdateNow(UpdateInfo u)
+        {
+            if (updating) return;
+            updating = true;
+            try
+            {
+                UseWaitCursor = true;
+                string exe = Application.ExecutablePath;
+                string newFile = exe + ".new";
+                AddLog("Downloading v" + u.Latest + " from GitHub...");
+                int logged = 0;
+                string err = await Updater.DownloadVerified(u, newFile, delegate(int pct)
+                {
+                    if (pct >= logged + 25) { logged = pct - pct % 25; AddLog("Downloading... " + pct + "%"); }
+                });
+                if (IsDisposed) return;
+                if (err == null)
+                {
+                    AddLog("Download verified (its SHA-256 matches the release). Installing...");
+                    err = Updater.SwapIn(exe, newFile);
+                    if (err != null) Updater.Discard(newFile);
+                }
+                if (err != null)
+                {
+                    AddLog("Update failed: " + err);
+                    MessageBox.Show(this, "The update was not installed:\r\n\r\n" + err + "\r\n\r\nNothing was changed. You can download the new version by hand from the releases page.",
+                        "Update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                AddLog("Restarting MultiHub...");
+                err = Updater.StartNew(exe);
+                if (err != null)
+                {
+                    AddLog("The new version is installed but could not be started: " + err);
+                    MessageBox.Show(this, "The new version is installed, but MultiHub could not start it automatically:\r\n\r\n" + err + "\r\n\r\nClose MultiHub and open it again.",
+                        "Update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                Close();
+            }
+            catch (Exception ex)
+            {
+                AddLog("Update failed: " + ex.Message);
+                Log.Error("UpdateNow", ex);
+            }
+            finally
+            {
+                updating = false;
+                if (!IsDisposed) UseWaitCursor = false;
             }
         }
 

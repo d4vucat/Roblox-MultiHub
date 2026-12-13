@@ -33,6 +33,9 @@ namespace RobloxMultiHub
                 return;
             }
 
+            // After "Update now" the new copy is started while the old one is still closing: wait for it first.
+            Updater.WaitForPreviousCopy(args);
+
             // Two copies of this app would fight over the Roblox lock, so only allow one.
             bool created;
             single = new Mutex(true, "RobloxMultiHub_SingleInstance_v1", out created);
@@ -43,6 +46,7 @@ namespace RobloxMultiHub
             }
 
             Store.Init();
+            Updater.CleanupAfterUpdate();
             Lang.Init();
             Theme.Set(Store.Settings.Theme != "Light");
             if (!Unlock()) return;

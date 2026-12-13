@@ -87,6 +87,14 @@ namespace RobloxMultiHub
         }
     }
 
+    // One Roblox install found by "Scan for installs".
+    public class RobloxInstall
+    {
+        public string Exe = "";             // full path of RobloxPlayerBeta.exe
+        public string Label = "";           // what to show in the list
+        public DateTime Written;            // when that exe was written (newest first)
+    }
+
     public static class Launcher
     {
         public static readonly List<Instance> Instances = new List<Instance>();
@@ -315,6 +323,304 @@ namespace RobloxMultiHub
             catch (Exception ex) { why = ex.Message; return null; }
         }
 
+        // ---------- per-account Roblox location ----------
+        static string warnedAccountPath = "";
+
+        // The Roblox an account starts with: its own location when one is set and usable, otherwise the normal one.
+        // 'own' is true when the account's own location is used. Such an account has to be started with Direct,
+        // because a roblox-player: link cannot choose which Roblox install opens.
+        public static string ExeForAccount(Account a, Action<string> log, string who, out bool own)
+        {
+            own = false;
+            string cfg = a == null ? "" : (a.RobloxPath ?? "").Trim();
+            if (cfg.Length == 0) return FindRobloxExe();
+            string why;
+            string exe = ResolveRobloxPath(cfg, out why);
+            if (exe != null) { own = true; return exe; }
+            string key = a.Id + "|" + cfg + "|" + why;
+            if (key != warnedAccountPath)
+            {
+                warnedAccountPath = key;
+                if (log != null) log(who + "its own Roblox location '" + cfg + "' cannot be used (" + why + ") - using the normal Roblox instead.");
+            }
+            return FindRobloxExe();
+        }
+
+        // ---------- scan for Roblox installs ----------
+        // Lists the Roblox installs in the usual places: the official one, bootstrapper copies (Bloxstrap, Fishstrap, ...)
+        // and copies on other drives. It is shallow on purpose (it only lists folders under a few roots), so it
+        // finishes in well under a second. Only the newest version of each install is returned.
+        public static List<RobloxInstall> ScanRobloxInstalls()
+        {
+            List<string> roots = new List<string>();
+            AddRoot(roots, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+            AddRoot(roots, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
+            AddRoot(roots, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+            List<string> drives = new List<string>();
+            try
+            {
+                foreach (DriveInfo di in DriveInfo.GetDrives())
+                {
+                    if (di.DriveType != DriveType.Fixed || !di.IsReady) continue;
+                    string root = di.RootDirectory.FullName;
+                    drives.Add(root);
+                    AddRoot(roots, Path.Combine(root, "Program Files"));
+                    AddRoot(roots, Path.Combine(root, "Program Files (x86)"));
+                }
+            }
+            catch (Exception) { }
+
+            // People often keep a portable / custom Roblox on the Desktop, in Downloads or in Documents: look two levels deep there
+            List<string> wide = new List<string>();
+            AddRoot(wide, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            AddRoot(wide, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+            AddRoot(wide, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
+
+            // The program Windows opens for roblox-player: links may be a bootstrapper that keeps Roblox next to itself
+            return ScanRobloxInstalls(roots, drives, wide, HandlerDirs(), RunningRobloxExes(), RegisteredRobloxExe());
+        }
+
+        // Paths of the RobloxPlayerBeta.exe processes running right now: the surest way to find a custom install.
+        public static List<string> RunningRobloxExes()
+        {
+            List<string> list = new List<string>();
+            try
+            {
+                foreach (Process p in Process.GetProcessesByName(ProcName))
+                {
+                    try
+                    {
+                        string f = p.MainModule.FileName;
+                        if (!string.IsNullOrEmpty(f) && !list.Contains(f)) list.Add(f);
+                    }
+                    catch (Exception) { }
+                    finally { p.Dispose(); }
+                }
+            }
+            catch (Exception) { }
+            if (list.Count == 0)
+            {
+                // a Roblox that runs as administrator hides its modules from us; WMI still knows the path
+                try
+                {
+                    using (System.Management.ManagementObjectSearcher s = new System.Management.ManagementObjectSearcher(
+                        "SELECT ExecutablePath FROM Win32_Process WHERE Name = '" + ProcName + ".exe'"))
+                    foreach (System.Management.ManagementObject mo in s.Get())
+                    {
+                        string f = mo["ExecutablePath"] as string;
+                        if (!string.IsNullOrEmpty(f) && !list.Contains(f)) list.Add(f);
+                    }
+                }
+                catch (Exception) { }
+            }
+            return list;
+        }
+
+        // The folders of the program(s) Windows has registered for roblox-player: links (per-user and per-machine).
+        static List<string> HandlerDirs()
+        {
+            List<string> dirs = new List<string>();
+            RegistryKey[][] roots = new RegistryKey[][]
+            {
+                new RegistryKey[] { Registry.CurrentUser, Registry.CurrentUser.OpenSubKey(@"Software\Classes") },
+                new RegistryKey[] { Registry.ClassesRoot, Registry.ClassesRoot }
+            };
+            foreach (RegistryKey[] pair in roots)
+            {
+                try
+                {
+                    using (RegistryKey classes = pair[1])
+                    {
+                        if (classes == null) continue;
+                        using (RegistryKey k = classes.OpenSubKey(@"roblox-player\shell\open\command"))
+                        {
+                            if (k == null) continue;
+                            string handler = ExtractExe(k.GetValue("") as string);
+                            string dir = handler == null ? null : Path.GetDirectoryName(handler);
+                            if (!string.IsNullOrEmpty(dir) && !dirs.Contains(dir)) dirs.Add(dir);
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+            return dirs;
+        }
+
+        // roots: every folder directly under them is checked. driveRoots: folders directly under a drive root whose name
+        // suggests Roblox (roblox, ...strap, games) are checked, one level deeper as well. registeredExe is listed first.
+        public static List<RobloxInstall> ScanRobloxInstalls(IEnumerable<string> roots, IEnumerable<string> driveRoots, string registeredExe)
+        {
+            return ScanRobloxInstalls(roots, driveRoots, new string[0], new string[0], new string[0], registeredExe);
+        }
+
+        // wideRoots: like roots, but the folders two levels down are checked as well (Desktop, Downloads, ...).
+        // handlerDirs: folders of the programs registered for roblox-player: links (and their parent folder).
+        // runningExes: RobloxPlayerBeta.exe files that are running now. These and registeredExe come first.
+        public static List<RobloxInstall> ScanRobloxInstalls(IEnumerable<string> roots, IEnumerable<string> driveRoots,
+            IEnumerable<string> wideRoots, IEnumerable<string> handlerDirs, IEnumerable<string> runningExes, string registeredExe)
+        {
+            List<RobloxInstall> found = new List<RobloxInstall>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (registeredExe != null) AddInstall(found, seen, registeredExe, "Registered with Windows (roblox-player: link)");
+            foreach (string r in runningExes)
+                if (File.Exists(r)) AddInstall(found, seen, r, "Running now - " + FolderName(Path.GetDirectoryName(r)));
+            int fixedCount = found.Count;
+            foreach (string root in roots)
+                foreach (string d in SafeDirs(root)) ScanFolder(d, found, seen);
+            foreach (string wide in wideRoots)
+            {
+                ScanFolder(wide, found, seen);
+                foreach (string d in SafeDirs(wide))
+                {
+                    ScanFolder(d, found, seen);
+                    foreach (string d2 in SafeDirs(d)) ScanFolder(d2, found, seen);
+                }
+            }
+            foreach (string h in handlerDirs)
+            {
+                ScanFolder(h, found, seen);
+                string up = null;
+                try { up = Path.GetDirectoryName(h); } catch (Exception) { }
+                if (!string.IsNullOrEmpty(up)) ScanFolder(up, found, seen);
+            }
+            foreach (string drive in driveRoots)
+                foreach (string d in SafeDirs(drive))
+                {
+                    string n = FolderName(d).ToLowerInvariant();
+                    if (n.IndexOf("roblox") < 0 && n.IndexOf("strap") < 0 && n != "games") continue;
+                    ScanFolder(d, found, seen);
+                    foreach (string d2 in SafeDirs(d)) ScanFolder(d2, found, seen);
+                }
+            // the registered install stays first, the others are sorted newest first
+            List<RobloxInstall> rest = found.GetRange(fixedCount, found.Count - fixedCount);
+            rest.Sort(delegate(RobloxInstall x, RobloxInstall y) { return y.Written.CompareTo(x.Written); });
+            List<RobloxInstall> result = found.GetRange(0, fixedCount);
+            result.AddRange(rest);
+            return result;
+        }
+
+        // ---------- search whole drives ----------
+        static readonly string[] DeepSkip = { "windows", "$recycle.bin", "system volume information", "winsxs", "node_modules", ".git",
+            "recovery", "perflogs", "msocache", "$windows.~bt", "$winreagent" };
+
+        // Searches every fixed drive for RobloxPlayerBeta.exe (slow, so the Scan dialog only does it on request).
+        public static List<RobloxInstall> DeepScanRobloxInstalls(CancellationToken ct)
+        {
+            List<string> drives = new List<string>();
+            try
+            {
+                foreach (DriveInfo di in DriveInfo.GetDrives())
+                    if (di.DriveType == DriveType.Fixed && di.IsReady) drives.Add(di.RootDirectory.FullName);
+            }
+            catch (Exception) { }
+            return DeepScanRobloxInstalls(drives, ct, 60, 8);
+        }
+
+        // Breadth first, so shallow folders are searched first. Skips system folders and links, stops after
+        // maxSeconds or when cancelled, and returns what it found so far (newest first, one entry per Versions folder).
+        public static List<RobloxInstall> DeepScanRobloxInstalls(IEnumerable<string> driveRoots, CancellationToken ct, int maxSeconds, int maxDepth)
+        {
+            List<RobloxInstall> found = new List<RobloxInstall>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Stopwatch sw = Stopwatch.StartNew();
+            Queue<KeyValuePair<string, int>> queue = new Queue<KeyValuePair<string, int>>();
+            foreach (string r in driveRoots) queue.Enqueue(new KeyValuePair<string, int>(r, 0));
+            while (queue.Count > 0)
+            {
+                if (ct.IsCancellationRequested || sw.Elapsed.TotalSeconds > maxSeconds) break;
+                KeyValuePair<string, int> cur = queue.Dequeue();
+                try
+                {
+                    string exe = Path.Combine(cur.Key, ProcName + ".exe");
+                    if (File.Exists(exe)) AddInstall(found, seen, exe, DeepLabel(exe));
+                }
+                catch (Exception) { }
+                if (cur.Value >= maxDepth) continue;
+                foreach (string d in SafeDirs(cur.Key))
+                {
+                    if (Array.IndexOf(DeepSkip, FolderName(d).ToLowerInvariant()) >= 0) continue;
+                    try { if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue; }
+                    catch (Exception) { continue; }
+                    queue.Enqueue(new KeyValuePair<string, int>(d, cur.Value + 1));
+                }
+            }
+            // one entry per Versions folder: its newest version
+            Dictionary<string, RobloxInstall> best = new Dictionary<string, RobloxInstall>(StringComparer.OrdinalIgnoreCase);
+            foreach (RobloxInstall ri in found)
+            {
+                string key = ri.Exe;
+                try
+                {
+                    string versions = Path.GetDirectoryName(Path.GetDirectoryName(ri.Exe));
+                    if (versions != null && string.Equals(FolderName(versions), "Versions", StringComparison.OrdinalIgnoreCase)) key = versions;
+                }
+                catch (Exception) { }
+                RobloxInstall have;
+                if (!best.TryGetValue(key, out have) || ri.Written > have.Written) best[key] = ri;
+            }
+            List<RobloxInstall> result = new List<RobloxInstall>(best.Values);
+            result.Sort(delegate(RobloxInstall x, RobloxInstall y) { return y.Written.CompareTo(x.Written); });
+            return result;
+        }
+
+        static string DeepLabel(string exe)
+        {
+            string dir = Path.GetDirectoryName(exe);
+            string parent = Path.GetDirectoryName(dir);
+            if (parent != null && string.Equals(FolderName(parent), "Versions", StringComparison.OrdinalIgnoreCase))
+            {
+                string root = Path.GetDirectoryName(parent);
+                return (root == null ? "" : FolderName(root) + " - ") + FolderName(dir) + "  [" + Path.GetPathRoot(exe) + "]";
+            }
+            return FolderName(dir) + "  [" + Path.GetPathRoot(exe) + "]";
+        }
+
+        static void AddRoot(List<string> roots, string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return;
+            foreach (string r in roots) if (string.Equals(r, dir, StringComparison.OrdinalIgnoreCase)) return;
+            roots.Add(dir);
+        }
+
+        static string FolderName(string dir)
+        {
+            return Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        }
+
+        static string[] SafeDirs(string dir)
+        {
+            try { if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) return Directory.GetDirectories(dir); }
+            catch (Exception) { }
+            return new string[0];
+        }
+
+        // An install folder holds RobloxPlayerBeta.exe directly, or in Versions\version-xxxx\.
+        static void ScanFolder(string dir, List<RobloxInstall> found, HashSet<string> seen)
+        {
+            try
+            {
+                string name = FolderName(dir);
+                string here = Path.Combine(dir, ProcName + ".exe");
+                if (File.Exists(here)) AddInstall(found, seen, here, name);
+                string newest = NewestVersionExe(Path.Combine(dir, "Versions"));
+                if (newest != null)
+                    AddInstall(found, seen, newest, name + " - " + FolderName(Path.GetDirectoryName(newest)));
+            }
+            catch (Exception) { }
+        }
+
+        static void AddInstall(List<RobloxInstall> found, HashSet<string> seen, string exe, string label)
+        {
+            string full;
+            try { full = Path.GetFullPath(exe); } catch (Exception) { return; }
+            if (!seen.Add(full)) return;
+            RobloxInstall ri = new RobloxInstall();
+            ri.Exe = full;
+            ri.Label = label;
+            try { ri.Written = File.GetLastWriteTime(full); } catch (Exception) { }
+            found.Add(ri);
+        }
+
         static string customWarned = "";
         static bool customProtocolNoted;
 
@@ -359,7 +665,12 @@ namespace RobloxMultiHub
             // 0) a location chosen in Settings always wins
             string custom = CustomRobloxExe();
             if (custom != null) return custom;
+            return FindRobloxExeAuto();
+        }
 
+        // The Roblox that Windows has registered for roblox-player: links (per-user or per-machine), or null.
+        public static string RegisteredRobloxExe()
+        {
             // the protocol handler can be registered per-user or per-machine; HKCR shows both
             RegistryKey[][] roots = new RegistryKey[][]
             {
@@ -391,6 +702,14 @@ namespace RobloxMultiHub
                 }
                 catch (Exception) { }
             }
+            return null;
+        }
+
+        // Automatic detection (ignores the Settings location): the registered Roblox first, then the usual Versions folders.
+        public static string FindRobloxExeAuto()
+        {
+            string reg = RegisteredRobloxExe();
+            if (reg != null) return reg;
             try
             {
                 // Roblox installs per-user into LocalAppData and per-machine into Program Files
@@ -926,8 +1245,11 @@ namespace RobloxMultiHub
                 if (!MultiInstance.Active && RobloxPids().Count > 0)
                     log(who + "WARNING: multi-instance is not active, so starting this will likely close your other Roblox windows.");
 
-                bool direct = Store.Settings.LaunchMethod != "Protocol";
-                string exe = FindRobloxExe();
+                bool ownExe;
+                string exe = ExeForAccount(a, log, who, out ownExe);
+                bool direct = ownExe || Store.Settings.LaunchMethod != "Protocol";
+                if (ownExe && Store.Settings.LaunchMethod == "Protocol")
+                    log(who + "uses its own Roblox location, so it is started with Direct (a roblox-player link cannot choose which Roblox opens). Roblox may ask for human verification.");
                 if (!direct && !customProtocolNoted && CustomRobloxExe() != null)
                 {
                     customProtocolNoted = true;

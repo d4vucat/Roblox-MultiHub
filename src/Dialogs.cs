@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace RobloxMultiHub
@@ -156,6 +159,134 @@ namespace RobloxMultiHub
             return result;
         }
 
+        // ---- Roblox location helpers (Settings page and the account editor) ----
+        // Returns the chosen RobloxPlayerBeta.exe, or null.
+        public static string PickRobloxFile(IWin32Window owner, string current)
+        {
+            using (OpenFileDialog d = new OpenFileDialog())
+            {
+                d.Title = "Choose RobloxPlayerBeta.exe";
+                d.Filter = "Roblox player (RobloxPlayerBeta.exe)|RobloxPlayerBeta.exe|Programs (*.exe)|*.exe|All files|*.*";
+                try
+                {
+                    string cur = (current ?? "").Trim().Trim('"');
+                    if (Directory.Exists(cur)) d.InitialDirectory = cur;
+                    else if (File.Exists(cur)) d.InitialDirectory = Path.GetDirectoryName(cur);
+                }
+                catch (Exception) { }
+                return d.ShowDialog(owner) == DialogResult.OK ? d.FileName : null;
+            }
+        }
+
+        // Returns the chosen folder (the folder with RobloxPlayerBeta.exe, a Versions folder or a Roblox root), or null.
+        public static string PickRobloxFolder(IWin32Window owner, string current)
+        {
+            using (FolderBrowserDialog d = new FolderBrowserDialog())
+            {
+                d.Description = "Choose the folder that contains RobloxPlayerBeta.exe, or a Roblox / Versions folder.";
+                d.ShowNewFolderButton = false;
+                try
+                {
+                    string cur = (current ?? "").Trim().Trim('"');
+                    if (Directory.Exists(cur)) d.SelectedPath = cur;
+                }
+                catch (Exception) { }
+                return d.ShowDialog(owner) == DialogResult.OK ? d.SelectedPath : null;
+            }
+        }
+
+        // Scans for Roblox installs and lets you pick one. Returns the chosen RobloxPlayerBeta.exe, or null.
+        // The quick scan looks in the usual places and at a Roblox that is running now; "Search all drives..." looks everywhere.
+        public static string ScanAndPickRoblox(IWin32Window owner)
+        {
+            List<RobloxInstall> found;
+            Cursor.Current = Cursors.WaitCursor;
+            try { found = Launcher.ScanRobloxInstalls(); }
+            finally { Cursor.Current = Cursors.Default; }
+
+            Form f = Make("Scan for Roblox installs", 660, 360);
+            Label info = Put(f, Ui.Lbl("", "muted"), 16, 12);
+            info.AutoSize = false;
+            info.Size = new Size(628, 36);
+            ListView lv = new BufferedListView();
+            lv.View = View.Details;
+            lv.FullRowSelect = true;
+            lv.MultiSelect = false;
+            lv.HideSelection = false;
+            lv.Size = new Size(628, 226);
+            lv.Columns.Add("Install", 230);
+            lv.Columns.Add("RobloxPlayerBeta.exe", 372);
+            ListStyle.Attach(lv);
+            Put(f, lv, 16, 52);
+
+            HashSet<string> shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<List<RobloxInstall>> addAll = delegate(List<RobloxInstall> list)
+            {
+                foreach (RobloxInstall ri in list)
+                {
+                    if (!shown.Add(ri.Exe)) continue;
+                    ListViewItem it = new ListViewItem(new string[] { ri.Label, ri.Exe });
+                    it.Tag = ri.Exe;
+                    lv.Items.Add(it);
+                }
+                if (lv.Items.Count > 0 && lv.SelectedItems.Count == 0) lv.Items[0].Selected = true;
+                info.Text = lv.Items.Count > 0
+                    ? "Pick the Roblox to use. A Roblox that is running now is listed first; only the newest version of each install is shown."
+                    : "Nothing was found in the usual places. Start your Roblox and scan again, click 'Search all drives...', or close this and use the exe / folder buttons.";
+            };
+            addAll(found);
+
+            Put(f, Ui.Btn("Search all drives...", 190, delegate
+            {
+                int before = lv.Items.Count;
+                addAll(SearchDrivesForRoblox(f));
+                if (lv.Items.Count == before)
+                    MessageBox.Show(f, "The drive search found no new RobloxPlayerBeta.exe. If your Roblox has a different file name it cannot be used here.",
+                        "Search all drives", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }, ""), 16, f.ClientSize.Height - 46);
+            lv.DoubleClick += delegate { if (lv.SelectedItems.Count > 0) f.DialogResult = DialogResult.OK; };
+            OkCancel(f, "Use this one");
+            Button ok = f.AcceptButton as Button;
+            if (ok != null)
+            {
+                ok.Enabled = lv.SelectedItems.Count > 0;
+                lv.SelectedIndexChanged += delegate { ok.Enabled = lv.SelectedItems.Count > 0; };
+            }
+            Theme.Apply(f);
+            string result = null;
+            if (f.ShowDialog(owner) == DialogResult.OK && lv.SelectedItems.Count > 0) result = (string)lv.SelectedItems[0].Tag;
+            f.Dispose();
+            return result;
+        }
+
+        // Searches every drive in the background while a small window with a Cancel button is shown.
+        static List<RobloxInstall> SearchDrivesForRoblox(IWin32Window owner)
+        {
+            CancellationTokenSource cts = new CancellationTokenSource();
+            List<RobloxInstall> result = new List<RobloxInstall>();
+            Form pf = Make("Searching your drives", 460, 150);
+            pf.ControlBox = false;
+            Put(pf, Ui.Lbl("Looking for RobloxPlayerBeta.exe on your drives...\r\nThis stops by itself after about a minute. Cancel keeps what was found so far.", "muted"), 16, 16);
+            Button cancel = Put(pf, Ui.Btn("Cancel", 100, delegate { cts.Cancel(); }, ""), pf.ClientSize.Width - 116, pf.ClientSize.Height - 46);
+            pf.CancelButton = cancel;
+            Theme.Apply(pf);
+            pf.Shown += delegate
+            {
+                Task.Run(delegate
+                {
+                    try { result = Launcher.DeepScanRobloxInstalls(cts.Token); }
+                    catch (Exception ex) { Log.Error("drive search", ex); }
+                }).ContinueWith(delegate
+                {
+                    try { pf.BeginInvoke(new Action(delegate { pf.Close(); })); }
+                    catch (Exception) { }
+                });
+            };
+            pf.ShowDialog(owner);
+            pf.Dispose();
+            return result;
+        }
+
         public static bool EditAccounts(IWin32Window owner, List<Account> list)
         {
             if (list == null || list.Count == 0) return false;
@@ -182,6 +313,7 @@ namespace RobloxMultiHub
             string cGame = Common(list, x => string.IsNullOrEmpty(x.GameLink) ? x.SavedPlaceId : x.GameLink);
             string cJob = Common(list, x => x.SavedJobId);
             int cFps = list.All(x => x.FpsCap == a.FpsCap) ? a.FpsCap : -1;
+            string cRoblox = Common(list, x => x.RobloxPath);
 
             RoundTextBox alias = AddField(f, Mixed("Alias (nickname shown in the list)", cAlias), cAlias, ref y);
             RoundTextBox desc = AddField(f, Mixed("Description / notes", cDesc), cDesc, ref y);
@@ -200,6 +332,31 @@ namespace RobloxMultiHub
             pass.UseSystemPasswordChar = true;
             RoundTextBox place = AddField(f, Mixed("Game for this account - game link, private server link or Place ID", cGame), cGame, ref y);
             RoundTextBox job = AddField(f, Mixed("Saved Job ID / server (optional)", cJob), cJob, ref y);
+
+            Put(f, Ui.Lbl(Mixed("Roblox location for this account (optional - its own install, started with Direct)", cRoblox), "muted"), 16, y);
+            RoundTextBox rob = Put(f, Ui.Txt(236, cRoblox ?? ""), 16, y + 18);
+            Label robStatus = Put(f, Ui.Lbl("", "muted"), 16, y + 52);
+            robStatus.AutoSize = false;
+            robStatus.AutoEllipsis = true;
+            robStatus.Size = new Size(488, 34);
+            Action showRob = delegate
+            {
+                string t = rob.Text.Trim().Trim('"');
+                if (t.Length == 0)
+                {
+                    robStatus.Text = cRoblox == null ? "Empty: each account keeps its own value." : "Empty: this account uses the normal Roblox (see Settings).";
+                    return;
+                }
+                string why;
+                string exe = Launcher.ResolveRobloxPath(t, out why);
+                robStatus.Text = exe != null ? "Uses " + exe : "Cannot be used: " + why + ".";
+            };
+            rob.TextChanged += delegate { showRob(); };
+            Put(f, Ui.Btn("Scan...", 80, delegate { string p = ScanAndPickRoblox(f); if (p != null) rob.Text = p; }, ""), 258, y + 18);
+            Put(f, Ui.Btn("File...", 66, delegate { string p = PickRobloxFile(f, rob.Text); if (p != null) rob.Text = p; }, ""), 344, y + 18);
+            Put(f, Ui.Btn("Folder...", 80, delegate { string p = PickRobloxFolder(f, rob.Text); if (p != null) rob.Text = p; }, ""), 416, y + 18);
+            showRob();
+            y += 94;
 
             Put(f, Ui.Lbl(cFps < 0 ? "FPS cap  (0 = use the global cap)  - different per account" : "FPS cap for this account  (0 = use the global cap)", "muted"), 16, y + 4);
             NumericUpDown fps = Put(f, Ui.Num(0, 1000, Math.Max(0, cFps), 80), 424, y);
@@ -235,6 +392,7 @@ namespace RobloxMultiHub
                     }
                 }
                 if (Changed(cJob, job.Text.Trim(), out v)) foreach (Account x in list) x.SavedJobId = v;
+                if (Changed(cRoblox, rob.Text.Trim().Trim('"'), out v)) foreach (Account x in list) x.RobloxPath = v;
                 if (cFps < 0 ? fpsTouched : (int)fps.Value != cFps) foreach (Account x in list) x.FpsCap = (int)fps.Value;
                 if (cookie != null)
                 {

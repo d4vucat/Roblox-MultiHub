@@ -2,9 +2,13 @@ name: Build
 
 # Builds RobloxMultiHub.exe from source on a clean Windows runner.
 #   - every push and pull request: compile, print the SHA-256, upload the exe as an artifact
+#   - pushes and manual runs (not pull requests): also build the Inno Setup installer
+#     (installer\RobloxMultiHub.iss) and upload it as a second artifact
 #   - push to main (or a manual run on main): if VERSION names a release that does not exist
-#     yet, publish GitHub Release v<VERSION> with the exe and its SHA-256 attached. The release
-#     notes are the matching section of CHANGELOG.md. See "Publishing a release" in README.md.
+#     yet, publish GitHub Release v<VERSION> with RobloxMultiHub.exe and RobloxMultiHub-Setup.exe
+#     plus their SHA-256 files. The release notes are the matching section of CHANGELOG.md.
+#     See "Publishing a release" in README.md. The in-app "Update now" downloads RobloxMultiHub.exe
+#     and RobloxMultiHub.exe.sha256 from that release, so keep those two names.
 
 on:
   push:
@@ -41,6 +45,32 @@ jobs:
         with:
           name: RobloxMultiHub
           path: RobloxMultiHub.exe
+          if-no-files-found: error
+
+      - name: Build the installer (Inno Setup)
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          # Inno Setup is not guaranteed to be on the runner image: use it if it is there, otherwise install it
+          $paths = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          $iscc = $paths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host "Inno Setup is not on this runner - installing it with Chocolatey"
+            choco install innosetup --no-progress -y
+            $iscc = $paths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { Write-Error "Inno Setup could not be found or installed"; exit 1 }
+          & $iscc installer\RobloxMultiHub.iss
+          if ($LASTEXITCODE -ne 0) { Write-Error "Inno Setup failed"; exit 1 }
+          if (-not (Test-Path installer\Output\RobloxMultiHub-Setup.exe)) { Write-Error "The installer was not produced"; exit 1 }
+          Get-FileHash installer\Output\RobloxMultiHub-Setup.exe -Algorithm SHA256
+
+      - name: Upload installer artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RobloxMultiHub-Setup
+          path: installer/Output/RobloxMultiHub-Setup.exe
           if-no-files-found: error
 
   release:
@@ -83,15 +113,19 @@ jobs:
           if ! grep -q "AssemblyInformationalVersion(\"$VER\")" src/AssemblyInfo.cs; then
             echo "::error::src/AssemblyInfo.cs does not say $VER. Update it to match VERSION."; exit 1
           fi
+          if ! grep -q "#define AppVersion \"$VER\"" installer/RobloxMultiHub.iss; then
+            echo "::error::installer/RobloxMultiHub.iss does not say $VER. Update #define AppVersion to match VERSION."; exit 1
+          fi
           if ! grep -q "^## \[v$VER\]" CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no '## [v$VER]' section. Add it, it becomes the release notes."; exit 1
           fi
 
-      - name: Download the built exe
+      - name: Download the built exe and installer
         if: steps.ver.outputs.exists == 'false'
         uses: actions/download-artifact@v4
         with:
-          name: RobloxMultiHub
+          pattern: RobloxMultiHub*
+          merge-multiple: true
           path: .
 
       - name: Write release notes and checksum
@@ -99,17 +133,22 @@ jobs:
         shell: bash
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          sha256sum RobloxMultiHub.exe | tee RobloxMultiHub.exe.sha256
+          for f in RobloxMultiHub.exe RobloxMultiHub-Setup.exe; do
+            if [ ! -f "$f" ]; then echo "::error::$f is missing from the build artifacts"; exit 1; fi
+            sha256sum "$f" | tee "$f.sha256"
+          done
           HASH="$(cut -d' ' -f1 RobloxMultiHub.exe.sha256)"
+          SETUP_HASH="$(cut -d' ' -f1 RobloxMultiHub-Setup.exe.sha256)"
           # the CHANGELOG section for this version, without its heading
           awk -v head="## [v$VER]" 'index($0, head) == 1 { found = 1; next } /^## \[/ { found = 0 } found' CHANGELOG.md | sed '/./,$!d' > notes.md
           if [ ! -s notes.md ]; then echo "Release v$VER" > notes.md; fi
           {
             echo
             echo "---"
-            echo "SHA-256 of \`RobloxMultiHub.exe\`: \`$HASH\`"
+            echo "- \`RobloxMultiHub.exe\` - the program (portable, no install). SHA-256: \`$HASH\`"
+            echo "- \`RobloxMultiHub-Setup.exe\` - the installer (per user, no admin rights). SHA-256: \`$SETUP_HASH\`"
             echo
-            echo "Built by GitHub Actions from this commit. The exe is not code-signed, so Windows SmartScreen may warn."
+            echo "Built by GitHub Actions from this commit. The files are not code-signed, so Windows SmartScreen may warn."
           } >> notes.md
           cat notes.md
 
@@ -118,5 +157,5 @@ jobs:
         shell: bash
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          gh release create "v$VER" RobloxMultiHub.exe RobloxMultiHub.exe.sha256 \
+          gh release create "v$VER" RobloxMultiHub.exe RobloxMultiHub.exe.sha256 RobloxMultiHub-Setup.exe RobloxMultiHub-Setup.exe.sha256 \
             --title "v$VER" --notes-file notes.md --target "$GITHUB_SHA"

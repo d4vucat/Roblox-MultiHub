@@ -2,6 +2,18 @@
 
 All notable changes to Roblox MultiHub. Newest first. Versions link to their release.
 
+## [v1.4.9](https://github.com/d4vucat/Roblox-MultiHub/releases/tag/v1.4.9)
+
+- **Update now.** When a newer version exists you can answer **Yes** to update inside the app: MultiHub downloads `RobloxMultiHub.exe` from the GitHub release, compares its SHA-256 with the release's `.sha256` file, swaps the exe (the old one is kept as `RobloxMultiHub.exe.old` until the next start) and restarts. Nothing is downloaded unless you say Yes. The hash comes from the same release, so it catches a broken download, not a tampered release. Restarting closes every Roblox window.
+
+- **The updater now checks this repository** (`d4vucat/Roblox-MultiHub`) instead of the original project.
+
+- **Scan for Roblox installs.** Settings > Launching > **Scan for installs...** lists the Roblox installs on this PC and lets you pick one. It finds a Roblox that is running right now (wherever it lives), the registered one and its bootstrapper folder, Bloxstrap/Fishstrap copies, Program Files, the Desktop, Downloads and Documents folders, and Roblox-like folders on other drives. **Search all drives...** looks for `RobloxPlayerBeta.exe` everywhere (skips system folders, stops after about a minute, can be cancelled).
+
+- **Roblox location per account.** Edit account has a new **Roblox location** field (with Scan, File and Folder buttons), so an account can start with its own Roblox install. Such an account is always started with Direct, so Roblox may ask it for human verification.
+
+- **Installer in every release.** CI now builds `installer\RobloxMultiHub.iss` and attaches `RobloxMultiHub-Setup.exe` to the release next to `RobloxMultiHub.exe`, each with its SHA-256 file.
+
 ## [v1.4.8](https://github.com/d4vucat/Roblox-MultiHub/releases/tag/v1.4.8)
 
 - **Wider window, nothing cut off.** The default window is now 1440 px wide (it was 1300) and the smallest allowed width is 1240 px. The right-hand pane (Launch, Settings, ...) always gets enough room for a whole page, so buttons such as "Search game..." and "Random" are no longer clipped at the edge. A saved smaller window width is raised to the new default once; after that your own size is remembered as before.

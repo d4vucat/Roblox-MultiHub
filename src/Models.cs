@@ -18,6 +18,7 @@ namespace RobloxMultiHub
         public string SavedPlaceId = "";
         public string SavedJobId = "";
         public int FpsCap;                  // 0 = use the global FPS cap; otherwise this account launches with its own cap
+        public string RobloxPath = "";      // optional: this account starts with its own Roblox install (RobloxPlayerBeta.exe, its folder, a Versions folder or a Roblox root); "" = the normal one
         public string GameLink = "";        // game link / Place ID this account joins by default
         public long TrackerId;              // stable "browser tracker id" for this account
         public long LastUsedTicks;
@@ -167,7 +168,7 @@ namespace RobloxMultiHub
         public MacroSettings Macro = new MacroSettings();
         public MemSettings Mem = new MemSettings();
         public bool CheckLoginsAtStartup = true;    // check every saved login when the app starts
-        public bool CheckUpdates = true;            // check GitHub for a newer version at startup (notify only)
+        public bool CheckUpdates = true;            // check GitHub for a newer version at startup (asks before downloading anything)
         public int WinW = 1440;                      // wide enough for the right-hand pane to show a whole page (see MainForm.OnShown)
         public int WinH = 780;
         public bool WideLayoutV2 = false;            // set once the saved window width was raised to the new, wider default

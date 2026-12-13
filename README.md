@@ -23,6 +23,10 @@ This repository is a fork of [Roblox-MultiHub/Roblox-MultiHub](https://github.co
 ## What's new in this fork
 
 - **Custom Roblox location.** *Settings → Launching → Roblox location* lets you point the app at a Roblox install that is not in the usual place (custom or portable installs, another drive, a bootstrapper's own folder). Leave it empty to keep the automatic detection. See [Using a custom Roblox install](#using-a-custom-roblox-install).
+- **Update now.** When a newer version exists you can update inside the app: it downloads `RobloxMultiHub.exe` from the GitHub release, checks its SHA-256 against the release's `.sha256` file, swaps the exe and restarts. Nothing is downloaded unless you say Yes. See [Updating](#updating).
+- **Updater points at this repository** instead of the original project.
+- **Scan for Roblox installs** and a **Roblox location per account**. See [Using a custom Roblox install](#using-a-custom-roblox-install).
+- **Installer in every release.** CI builds `RobloxMultiHub-Setup.exe` and attaches it to each release next to `RobloxMultiHub.exe`.
 - **Wider window.** The default window is 1440 px wide (smallest allowed: 1240 px), and the right-hand pane always has room for a whole page, so buttons at the right edge are no longer cut off.
 
 The full history is in [CHANGELOG.md](CHANGELOG.md).
@@ -79,7 +83,7 @@ Or open the repository page, click **Code → Download ZIP**, and extract the wh
 
 Or grab the ready-made package: **[download/RobloxMultiHub.zip](https://github.com/d4vucat/Roblox-MultiHub/raw/main/download/RobloxMultiHub.zip)**. It has all the changes listed above but no prebuilt `RobloxMultiHub.exe`: the first run of `START HERE - Build and Run.bat` compiles it, so there is nothing to install first.
 
-Want a ready-to-run exe instead? Download **`RobloxMultiHub.exe`** from the [latest release](https://github.com/d4vucat/Roblox-MultiHub/releases/latest). Every new version is built and published there automatically by GitHub Actions, together with its SHA-256. The exe is not code-signed, so Windows SmartScreen may warn. A link that always points to the newest exe: `https://github.com/d4vucat/Roblox-MultiHub/releases/latest/download/RobloxMultiHub.exe`.
+Want a ready-to-run file instead? Download **`RobloxMultiHub.exe`** (portable, no install) or **`RobloxMultiHub-Setup.exe`** (the installer) from the [latest release](https://github.com/d4vucat/Roblox-MultiHub/releases/latest). Every new version is built and published there automatically by GitHub Actions, each file with its SHA-256. The files are not code-signed, so Windows SmartScreen may warn. Links that always point to the newest files: `https://github.com/d4vucat/Roblox-MultiHub/releases/latest/download/RobloxMultiHub.exe` and `.../RobloxMultiHub-Setup.exe`.
 
 ### Option A: build and run in place
 
@@ -106,7 +110,7 @@ Double-click **`Install RobloxMultiHub.bat`**. It builds the exe if needed, inst
 
 ### Option D: let GitHub build the exe (GitHub Actions)
 
-The workflow `.github\workflows\build.yml` compiles the exe on a clean `windows-latest` runner with the same `csc` command as `Build.bat`, prints its SHA-256 and uploads it as an artifact. On `main` it also publishes a GitHub Release when the version is new, see [Publishing a release](#publishing-a-release).
+The workflow `.github\workflows\build.yml` compiles the exe on a clean `windows-latest` runner with the same `csc` command as `Build.bat`, prints its SHA-256 and uploads it as an artifact. On pushes it also builds the installer (installing Inno Setup on the runner first if it is missing) and uploads it as the `RobloxMultiHub-Setup` artifact. On `main` it also publishes a GitHub Release when the version is new, see [Publishing a release](#publishing-a-release).
 
 1. Push your changes to `main`. The workflow also runs on pull requests, and by hand from **Actions → Build → Run workflow**.
 2. Open the finished run on the [Actions page](https://github.com/d4vucat/Roblox-MultiHub/actions), scroll to **Artifacts** and download **RobloxMultiHub**. It is a ZIP that contains `RobloxMultiHub.exe`, kept for 90 days by default, and you must be signed in to GitHub to download it.
@@ -135,14 +139,39 @@ By default the app finds Roblox on its own: first through the `roblox-player:` l
 If your Roblox lives somewhere else:
 
 1. Open **Settings → Launching → Roblox location**.
-2. Click **Choose RobloxPlayerBeta.exe...** or **Choose folder...**, or paste a path. You can give the exe itself, the folder it is in, a `Versions` folder, or a Roblox root folder (the newest version inside is used).
+2. Click **Choose exe...**, **Choose folder...** or **Scan for installs...**, or paste a path. You can give the exe itself, the folder it is in, a `Versions` folder, or a Roblox root folder (the newest version inside is used).
 3. Read the status line under the field. It shows which Roblox is really used, and explains why when a path cannot be used. A bad path never breaks launching: the app falls back to auto-detect.
 
 The custom location is used for **Direct** launches, for writing the graphics settings (`ClientAppSettings.json`) and for Roblox-update detection.
 
 **Know the trade-off.** With the default **roblox-player link** launch method, Windows decides which Roblox opens, so the custom location is not used to start it. That is fine when your custom install is also the one Windows has registered for `roblox-player:` links. If it is not, you need the **Direct** method, and Roblox can ask accounts started that way to prove they are human. Keep the delay between accounts at 6 seconds or more.
 
+**Scan for installs.** The button lists the Roblox installs it finds on this PC and fills in the one you pick. The quick scan, which takes well under a second, looks at:
+
+- a Roblox that is **running right now** (start your Roblox first: this finds a custom install wherever it lives),
+- the one Windows has registered for `roblox-player:` links, and the folder of the bootstrapper that registered it,
+- copies made by bootstrappers such as Bloxstrap or Fishstrap, installs in `%LocalAppData%` and Program Files,
+- the Desktop, Downloads and Documents folders (two levels deep), and Roblox-like folders on your other drives.
+
+Only the newest version of each install is listed. If that finds nothing, click **Search all drives...** in the scan window: it searches every fixed drive for `RobloxPlayerBeta.exe` (skipping system folders and links, up to 8 levels deep). It stops by itself after about a minute, and **Cancel** keeps what it found so far.
+
+**A different Roblox for one account.** *Edit account → Roblox location* (with Scan, File and Folder buttons) gives that account its own Roblox install; you can set it for several accounts at once. An account with its own location is always started with **Direct**, whatever the global launch method is, because a `roblox-player:` link cannot choose which install opens. That means the same human-verification risk as above. Leave the field empty to use the normal Roblox. A path that cannot be used is reported in the activity log and the account falls back to the normal Roblox.
+
 The app only recognizes a client named `RobloxPlayerBeta.exe`.
+
+## Updating
+
+MultiHub asks GitHub once at startup (you can turn that off in Settings) whether a newer release exists. If it does you get a question:
+
+- **Yes, update now:** the app downloads `RobloxMultiHub.exe` from that release, compares its SHA-256 with the release's `RobloxMultiHub.exe.sha256`, and only if they match swaps it in: the running exe is renamed to `RobloxMultiHub.exe.old`, the new one takes its place, and MultiHub restarts (the `.old` file is removed at the next start). A mismatch, a wrong size, a non-exe file or a failed download changes nothing.
+- **No:** open the release page instead. **Cancel:** not now.
+
+Things to know:
+
+- Restarting closes every Roblox window, like closing MultiHub does. If your accounts file has a password you are asked for it again.
+- The hash comes from the same release as the exe, so it catches a broken or cut-off download, not a tampered release. Only a code signature would do that; the files are not signed.
+- Updating in place needs a folder you can write to (an install from `RobloxMultiHub-Setup.exe` goes to your user profile, so it works). If renaming fails you get a message and nothing is changed.
+- An updater that downloads and replaces an exe is the kind of behaviour some antivirus programs dislike. It only runs when you click Yes.
 
 ## Where your data lives
 
@@ -179,9 +208,9 @@ Releases are automatic. To ship a new version:
 
 1. Change the version in three places: `VERSION`, `src\AssemblyInfo.cs` (the `AssemblyInformationalVersion` line, plus the two `...Version("x.y.z.0")` lines) and `installer\RobloxMultiHub.iss` (`#define AppVersion`).
 2. Add a `## [vX.Y.Z](...)` section at the top of `CHANGELOG.md`. Its text becomes the release notes.
-3. Push to `main`. The **Build** workflow compiles the exe and, because `v<VERSION>` does not exist yet, creates the release with `RobloxMultiHub.exe` and `RobloxMultiHub.exe.sha256` attached.
+3. Push to `main`. The **Build** workflow compiles the exe and, because `v<VERSION>` does not exist yet, creates the release with `RobloxMultiHub.exe`, `RobloxMultiHub-Setup.exe` and a `.sha256` file for each attached. Keep the names `RobloxMultiHub.exe` and `RobloxMultiHub.exe.sha256`: the in-app **Update now** downloads exactly those two.
 
-Pushes that do not change `VERSION` only build and upload the artifact; an existing release is never overwritten. The workflow stops with a clear error if `AssemblyInfo.cs` or `CHANGELOG.md` do not match `VERSION`. To redo a release, delete that release and its tag on GitHub, then re-run the workflow from the Actions tab.
+Pushes that do not change `VERSION` only build and upload the artifact; an existing release is never overwritten. The workflow stops with a clear error if `AssemblyInfo.cs`, the installer script or `CHANGELOG.md` do not match `VERSION`. To redo a release, delete that release and its tag on GitHub, then re-run the workflow from the Actions tab.
 
 ## ⚠️ Warning: use at your own risk
 
@@ -212,7 +241,7 @@ See [Using a custom Roblox install](#using-a-custom-roblox-install).
 Clearing Windows' memory needs administrator rights, which is a Windows rule. Only a tiny helper runs as admin. If you say no, it still trims the Roblox windows.
 
 **My antivirus flagged it.**
-The app automates windows and input, which some antivirus programs flag as a false positive. The source is included so you can check it. Add an exclusion if needed. An exe you build yourself is not code-signed, so SmartScreen may also warn.
+The app automates windows and input, which some antivirus programs flag as a false positive. The source is included so you can check it. Add an exclusion if needed. An exe you build yourself is not code-signed, so SmartScreen may also warn. The in-app **Update now** downloads and replaces the exe, which some antivirus programs also dislike; it only runs when you click Yes, and you can always update by downloading the release yourself.
 
 ## Credits and license
 
