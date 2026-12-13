@@ -1,14 +1,19 @@
 name: Build
 
-# Verifiable build from source on a clean Windows runner. This is the public, reproducible
-# pipeline SignPath Foundation (free code signing for open source) expects: the exe that gets
-# signed is the one GitHub builds here, not a local build.
+# Builds RobloxMultiHub.exe from source on a clean Windows runner.
+#   - every push and pull request: compile, print the SHA-256, upload the exe as an artifact
+#   - push to main (or a manual run on main): if VERSION names a release that does not exist
+#     yet, publish GitHub Release v<VERSION> with the exe and its SHA-256 attached. The release
+#     notes are the matching section of CHANGELOG.md. See "Publishing a release" in README.md.
 
 on:
   push:
     branches: [ main ]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -37,3 +42,81 @@ jobs:
           name: RobloxMultiHub
           path: RobloxMultiHub.exe
           if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Is this version already released?
+        id: ver
+        shell: bash
+        run: |
+          VER="$(tr -d '[:space:]' < VERSION)"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VER" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release v$VER already exists - nothing to publish. Bump VERSION to publish a new one."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Release v$VER does not exist yet - publishing it."
+          fi
+
+      - name: Check that the version is consistent
+        if: steps.ver.outputs.exists == 'false'
+        shell: bash
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::VERSION must look like 1.2.3 (found '$VER')"; exit 1
+          fi
+          if ! grep -q "AssemblyInformationalVersion(\"$VER\")" src/AssemblyInfo.cs; then
+            echo "::error::src/AssemblyInfo.cs does not say $VER. Update it to match VERSION."; exit 1
+          fi
+          if ! grep -q "^## \[v$VER\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [v$VER]' section. Add it, it becomes the release notes."; exit 1
+          fi
+
+      - name: Download the built exe
+        if: steps.ver.outputs.exists == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          name: RobloxMultiHub
+          path: .
+
+      - name: Write release notes and checksum
+        if: steps.ver.outputs.exists == 'false'
+        shell: bash
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          sha256sum RobloxMultiHub.exe | tee RobloxMultiHub.exe.sha256
+          HASH="$(cut -d' ' -f1 RobloxMultiHub.exe.sha256)"
+          # the CHANGELOG section for this version, without its heading
+          awk -v head="## [v$VER]" 'index($0, head) == 1 { found = 1; next } /^## \[/ { found = 0 } found' CHANGELOG.md | sed '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then echo "Release v$VER" > notes.md; fi
+          {
+            echo
+            echo "---"
+            echo "SHA-256 of \`RobloxMultiHub.exe\`: \`$HASH\`"
+            echo
+            echo "Built by GitHub Actions from this commit. The exe is not code-signed, so Windows SmartScreen may warn."
+          } >> notes.md
+          cat notes.md
+
+      - name: Publish the release
+        if: steps.ver.outputs.exists == 'false'
+        shell: bash
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          gh release create "v$VER" RobloxMultiHub.exe RobloxMultiHub.exe.sha256 \
+            --title "v$VER" --notes-file notes.md --target "$GITHUB_SHA"

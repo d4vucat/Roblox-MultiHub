@@ -79,6 +79,8 @@ Or open the repository page, click **Code → Download ZIP**, and extract the wh
 
 Or grab the ready-made package: **[download/RobloxMultiHub.zip](https://github.com/d4vucat/Roblox-MultiHub/raw/main/download/RobloxMultiHub.zip)**. It has all the changes listed above but no prebuilt `RobloxMultiHub.exe`: the first run of `START HERE - Build and Run.bat` compiles it, so there is nothing to install first.
 
+Want a ready-to-run exe instead? Download **`RobloxMultiHub.exe`** from the [latest release](https://github.com/d4vucat/Roblox-MultiHub/releases/latest). Every new version is built and published there automatically by GitHub Actions, together with its SHA-256. The exe is not code-signed, so Windows SmartScreen may warn. A link that always points to the newest exe: `https://github.com/d4vucat/Roblox-MultiHub/releases/latest/download/RobloxMultiHub.exe`.
+
 ### Option A: build and run in place
 
 Double-click **`START HERE - Build and Run.bat`**. If `RobloxMultiHub.exe` is missing it is compiled first (a few seconds), then the app starts. Afterwards you can just run `RobloxMultiHub.exe`.
@@ -104,7 +106,7 @@ Double-click **`Install RobloxMultiHub.bat`**. It builds the exe if needed, inst
 
 ### Option D: let GitHub build the exe (GitHub Actions)
 
-The workflow `.github\workflows\build.yml` compiles the exe on a clean `windows-latest` runner with the same `csc` command as `Build.bat`, prints its SHA-256 and uploads it as an artifact.
+The workflow `.github\workflows\build.yml` compiles the exe on a clean `windows-latest` runner with the same `csc` command as `Build.bat`, prints its SHA-256 and uploads it as an artifact. On `main` it also publishes a GitHub Release when the version is new, see [Publishing a release](#publishing-a-release).
 
 1. Push your changes to `main`. The workflow also runs on pull requests, and by hand from **Actions → Build → Run workflow**.
 2. Open the finished run on the [Actions page](https://github.com/d4vucat/Roblox-MultiHub/actions), scroll to **Artifacts** and download **RobloxMultiHub**. It is a ZIP that contains `RobloxMultiHub.exe`, kept for 90 days by default, and you must be signed in to GitHub to download it.
@@ -163,13 +165,23 @@ Nothing is uploaded anywhere. The app only talks to Roblox.
 | `Build.bat`, `START HERE - Build and Run.bat`, `Rebuild ...bat` | Build and run helpers. |
 | `app.ico`, `app.manifest` | Icon and manifest embedded in the exe. |
 | `site\` | The project's web page. |
-| `.github\workflows\build.yml` | CI: builds the exe on `windows-latest` with the same `csc` command and uploads it as the `RobloxMultiHub` artifact (see Option D). |
+| `.github\workflows\build.yml` | CI: builds the exe on `windows-latest` with the same `csc` command and uploads it as the `RobloxMultiHub` artifact, and publishes a GitHub Release when `VERSION` is new (see Option D). |
 | `CHANGELOG.md`, `VERSION` | History and current version. |
 
 ### Developing
 
 - The built-in compiler is C# 5. Do not use `$"..."`, `?.`, `=>` members, `nameof` or `out var`.
 - To add a setting: add a field to `AppSettings` in `src\Models.cs` (old settings files simply get the default), add its control in `src\MainForm.Settings.cs`, and wire it in `SyncSettingsControls` and `OnSettingChanged`.
+
+### Publishing a release
+
+Releases are automatic. To ship a new version:
+
+1. Change the version in three places: `VERSION`, `src\AssemblyInfo.cs` (the `AssemblyInformationalVersion` line, plus the two `...Version("x.y.z.0")` lines) and `installer\RobloxMultiHub.iss` (`#define AppVersion`).
+2. Add a `## [vX.Y.Z](...)` section at the top of `CHANGELOG.md`. Its text becomes the release notes.
+3. Push to `main`. The **Build** workflow compiles the exe and, because `v<VERSION>` does not exist yet, creates the release with `RobloxMultiHub.exe` and `RobloxMultiHub.exe.sha256` attached.
+
+Pushes that do not change `VERSION` only build and upload the artifact; an existing release is never overwritten. The workflow stops with a clear error if `AssemblyInfo.cs` or `CHANGELOG.md` do not match `VERSION`. To redo a release, delete that release and its tag on GitHub, then re-run the workflow from the Actions tab.
 
 ## ⚠️ Warning: use at your own risk
 

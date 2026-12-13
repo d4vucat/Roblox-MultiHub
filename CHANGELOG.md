@@ -10,6 +10,8 @@ All notable changes to Roblox MultiHub. Newest first. Versions link to their rel
 
 - **README rewritten.** It now covers building and installing (including the Inno Setup installer and the GitHub Actions build), the custom Roblox location, where your data lives, and the project layout.
 
+- **Automatic releases.** Pushing a new `VERSION` to `main` now makes GitHub Actions build the exe and publish the GitHub Release by itself, with the exe, its SHA-256 and these notes attached.
+
 ## [v1.4.7](https://github.com/Roblox-MultiHub/Roblox-MultiHub/releases/tag/v1.4.7)
 
 - **Lower CPU use while idle.** The GPU usage meter used to keep a background sampler polling Windows' performance counters every few seconds for as long as MultiHub was open — even with no Roblox running — which showed up as steady CPU use when the app was just sitting in the tray. It now runs only while you actually have Roblox clients open and shuts down when the last one closes, so an idle MultiHub drops back to near-zero CPU. No change to the numbers shown while accounts are running.
