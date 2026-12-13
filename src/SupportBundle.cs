@@ -78,6 +78,7 @@ namespace RobloxMultiHub
             Section(s, "ROBLOX");
             string exe = Launcher.FindRobloxExe();
             Line(s, "Client exe", exe ?? "(not found)");
+            Line(s, "Custom Roblox location", string.IsNullOrEmpty(Store.Settings.CustomRobloxPath) ? "(not set - auto-detect)" : Store.Settings.CustomRobloxPath);
             if (exe != null)
             {
                 Line(s, "Version folder", Path.GetDirectoryName(exe));

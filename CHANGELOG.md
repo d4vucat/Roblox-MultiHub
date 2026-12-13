@@ -2,6 +2,14 @@
 
 All notable changes to Roblox MultiHub. Newest first. Versions link to their release.
 
+## [v1.4.8](https://github.com/d4vucat/Roblox-MultiHub/releases/tag/v1.4.8)
+
+- **Wider window, nothing cut off.** The default window is now 1440 px wide (it was 1300) and the smallest allowed width is 1240 px. The right-hand pane (Launch, Settings, ...) always gets enough room for a whole page, so buttons such as "Search game..." and "Random" are no longer clipped at the edge. A saved smaller window width is raised to the new default once; after that your own size is remembered as before.
+
+- **New: custom Roblox location.** Settings > Launching has a new **Roblox location** option for Roblox installs that are not in the usual place (custom or portable installs, another drive, a bootstrapper's own folder). Choose `RobloxPlayerBeta.exe`, the folder it is in, or a Roblox / `Versions` folder (the newest version inside is used). Leave it empty to keep the automatic detection. A status line shows which Roblox is actually used, and a path that cannot be used falls back to auto-detect with a message instead of failing. The custom location is used by the Direct launch method, the graphics settings and Roblox-update detection; the roblox-player link method still opens whichever Roblox Windows has registered.
+
+- **README rewritten.** It now covers building and installing (including the Inno Setup installer and the GitHub Actions build), the custom Roblox location, where your data lives, and the project layout.
+
 ## [v1.4.7](https://github.com/Roblox-MultiHub/Roblox-MultiHub/releases/tag/v1.4.7)
 
 - **Lower CPU use while idle.** The GPU usage meter used to keep a background sampler polling Windows' performance counters every few seconds for as long as MultiHub was open — even with no Roblox running — which showed up as steady CPU use when the app was just sitting in the tray. It now runs only while you actually have Roblox clients open and shuts down when the last one closes, so an idle MultiHub drops back to near-zero CPU. No change to the numbers shown while accounts are running.

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -16,6 +17,8 @@ namespace RobloxMultiHub
 
         CheckBox chkMulti;
         ComboBox cbMethod;
+        RoundTextBox tbRobloxPath;
+        Label lblRobloxPathStatus;
         CheckBox chkAutoClose, chkRefreshLaunch;
         NumericUpDown numMax, numPresence, numWatcher;
         RoundTextBox tbLauncherUrl;
@@ -87,6 +90,23 @@ namespace RobloxMultiHub
             p.Opt("How Roblox is started.",
                 "roblox-player link: hands a roblox-player: link to Windows, exactly like Roblox Account Manager does (and like clicking Play on the website). Accounts launched this way are not asked for human verification when they join.\n\nDirect: starts RobloxPlayerBeta.exe itself with the login ticket. Roblox can ask accounts launched like that to prove they are human, especially with many accounts. Only use it if the link method does not start Roblox on your PC, or if launching one account closes your other Roblox windows.",
                 Ui.Fld("Launch method", 120), cbMethod);
+            tbRobloxPath = Ui.Txt(290, S.CustomRobloxPath);
+            p.Opt("Only needed for a custom or portable Roblox install.",
+                "Leave this empty and MultiHub finds Roblox by itself: first through the roblox-player: link that Windows has registered, then the Versions folders in %LocalAppData%\\Roblox and Program Files.\n\n"
+                + "If your Roblox lives somewhere else (a custom or portable install, another drive, a bootstrapper's own folder), choose it here. You can pick RobloxPlayerBeta.exe, the folder it is in, or a Roblox / Versions folder (the newest version inside is used).\n\n"
+                + "The custom location is used to start Roblox with the 'Direct' launch method and to write the graphics settings. With the 'roblox-player link' method Windows decides which Roblox opens, so Direct is only needed when your custom install is not the one Windows has registered. Roblox can ask accounts started with Direct to prove they are human, so keep the delay between accounts at 6+ seconds.\n\n"
+                + "If the path cannot be used, MultiHub falls back to auto-detect and says so in the line below.",
+                Ui.Fld("Roblox location", 130), tbRobloxPath,
+                Ui.Btn("Clear", 70, delegate { tbRobloxPath.Text = ""; OnRobloxPathChanged(); }, ""));
+            p.Row(
+                Ui.Btn("Choose RobloxPlayerBeta.exe...", 230, delegate { PickRobloxExe(); }, ""),
+                Ui.Btn("Choose folder...", 150, delegate { PickRobloxFolder(); }, ""));
+            lblRobloxPathStatus = Ui.Lbl("", "muted");
+            lblRobloxPathStatus.AutoSize = false;
+            lblRobloxPathStatus.AutoEllipsis = true;
+            lblRobloxPathStatus.Width = PageW - PageBuilder.PadX * 2;
+            lblRobloxPathStatus.Height = 34;
+            p.Add(lblRobloxPathStatus);
             chkAutoClose = Ui.Chk("Close an account's previous window when it is launched again", S.AutoCloseLast, null);
             p.Opt("Never runs the same account twice.",
                 "Only closes windows that this app started for that same account. Windows you opened yourself are never touched.",
@@ -338,6 +358,7 @@ namespace RobloxMultiHub
             chkCrashBreaker.CheckedChanged += changed;
             numCrashMax.ValueChanged += changed;
             tbLauncherUrl.Leave += changed;
+            tbRobloxPath.Leave += delegate { OnRobloxPathChanged(); };
             chkAntiAfk.CheckedChanged += delegate
             {
                 if (loadingSettings) return;
@@ -373,6 +394,7 @@ namespace RobloxMultiHub
             chkMulti.Checked = S.MultiInstance;
             cbMethod.SelectedIndex = S.LaunchMethod == "Direct" ? 1 : 0;
             chkAutoClose.Checked = S.AutoCloseLast;
+            if (tbRobloxPath != null) { tbRobloxPath.Text = S.CustomRobloxPath ?? ""; UpdateRobloxPathStatus(); }
             numMax.Value = Math.Max(numMax.Minimum, Math.Min(numMax.Maximum, S.MaxInstances));
             chkRefreshLaunch.Checked = S.RefreshCookieOnLaunch;
             chkPresence.Checked = S.ShowPresence;
@@ -413,6 +435,7 @@ namespace RobloxMultiHub
             if (loadingSettings) return;
             AppSettings S = Store.Settings;
             S.LaunchMethod = cbMethod.SelectedIndex == 1 ? "Direct" : "Protocol";
+            if (tbRobloxPath != null) S.CustomRobloxPath = tbRobloxPath.Text.Trim().Trim('"');
             S.AutoCloseLast = chkAutoClose.Checked;
             S.MaxInstances = (int)numMax.Value;
             S.RefreshCookieOnLaunch = chkRefreshLaunch.Checked;
@@ -441,6 +464,75 @@ namespace RobloxMultiHub
             S.DiscordAppId = tbDiscordAppId.Text.Trim();
             Store.SaveSettings();
             if (!S.DiscordRpc) DiscordRpc.Stop();
+        }
+
+        // ---- custom Roblox location ----
+        void OnRobloxPathChanged()
+        {
+            if (loadingSettings) return;
+            OnSettingChanged();              // stores the text box into Store.Settings.CustomRobloxPath
+            UpdateRobloxPathStatus();
+        }
+
+        string RobloxPathStatusText()
+        {
+            string cfg = (Store.Settings.CustomRobloxPath ?? "").Trim();
+            if (cfg.Length == 0)
+            {
+                string auto = Launcher.FindRobloxExe();
+                return auto == null
+                    ? "Auto-detect: Roblox was not found. Install Roblox, or choose where it is installed."
+                    : "Auto-detect: " + auto;
+            }
+            string why;
+            string exe = Launcher.ResolveRobloxPath(cfg, out why);
+            if (exe != null) return "Using your custom location: " + exe;
+            string fallback = Launcher.FindRobloxExe();
+            return "That location cannot be used (" + why + "). "
+                + (fallback == null ? "Roblox was not found automatically either." : "Using auto-detect instead: " + fallback);
+        }
+
+        void UpdateRobloxPathStatus()
+        {
+            if (lblRobloxPathStatus == null) return;
+            lblRobloxPathStatus.Text = RobloxPathStatusText();
+        }
+
+        void PickRobloxExe()
+        {
+            using (OpenFileDialog d = new OpenFileDialog())
+            {
+                d.Title = "Choose RobloxPlayerBeta.exe";
+                d.Filter = "Roblox player (RobloxPlayerBeta.exe)|RobloxPlayerBeta.exe|Programs (*.exe)|*.exe|All files|*.*";
+                try
+                {
+                    string cur = tbRobloxPath.Text.Trim().Trim('"');
+                    if (Directory.Exists(cur)) d.InitialDirectory = cur;
+                    else if (File.Exists(cur)) d.InitialDirectory = Path.GetDirectoryName(cur);
+                }
+                catch (Exception) { }
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                tbRobloxPath.Text = d.FileName;
+                OnRobloxPathChanged();
+            }
+        }
+
+        void PickRobloxFolder()
+        {
+            using (FolderBrowserDialog d = new FolderBrowserDialog())
+            {
+                d.Description = "Choose the folder that contains RobloxPlayerBeta.exe, or a Roblox / Versions folder.";
+                d.ShowNewFolderButton = false;
+                try
+                {
+                    string cur = tbRobloxPath.Text.Trim().Trim('"');
+                    if (Directory.Exists(cur)) d.SelectedPath = cur;
+                }
+                catch (Exception) { }
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                tbRobloxPath.Text = d.SelectedPath;
+                OnRobloxPathChanged();
+            }
         }
 
         void SendWebhookTest()

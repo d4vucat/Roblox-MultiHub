@@ -82,8 +82,8 @@ namespace RobloxMultiHub
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Math.Max(1180, Store.Settings.WinW), Math.Max(660, Store.Settings.WinH));
-            MinimumSize = new Size(1180, 660);
+            ClientSize = new Size(Math.Max(1240, Store.Settings.WinW), Math.Max(660, Store.Settings.WinH));
+            MinimumSize = new Size(1240, 660);
             FormBorderStyle = FormBorderStyle.None;          // custom chrome: the top bar is the title bar
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
@@ -889,7 +889,10 @@ namespace RobloxMultiHub
             }
             try
             {
-                int w = Math.Min(Store.Settings.SplitW, split.Width - split.Panel2MinSize - split.SplitterWidth);
+                // Keep the saved list width, but never at the cost of the right-hand pane: a page (PageW wide plus
+                // its scrollbar and padding) has to fit, otherwise buttons on the right edge are cut off.
+                int needRight = (int)((PageW + 40) * AutoScaleFactor.Width);
+                int w = Math.Min(Store.Settings.SplitW, split.Width - Math.Max(split.Panel2MinSize, needRight) - split.SplitterWidth);
                 split.SplitterDistance = Math.Max(split.Panel1MinSize, w);
             }
             catch (Exception ex) { Log.Error("splitter", ex); }

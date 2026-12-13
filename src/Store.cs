@@ -65,6 +65,13 @@ namespace RobloxMultiHub
                 Settings.LaunchMethod = "Protocol";
                 Settings.LaunchDefaultsV2 = true;
             }
+            if (!Settings.WideLayoutV2)
+            {
+                // The pages (Launch, Settings, ...) are about 600 px wide; the old 1300 px window left the
+                // right-hand pane too narrow and cut them off. Raise a saved smaller width once.
+                Settings.WinW = Math.Max(Settings.WinW, 1440);
+                Settings.WideLayoutV2 = true;
+            }
         }
 
         public static void SaveSettings()

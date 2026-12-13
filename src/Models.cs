@@ -120,6 +120,7 @@ namespace RobloxMultiHub
         public bool Animations = true;               // eased UI transitions; off = everything snaps
         public string Language = "en";               // UI language code; "en" = English (default)
         public string LaunchMethod = "Protocol";    // Protocol (roblox-player: link, like Roblox Account Manager) | Direct
+        public string CustomRobloxPath = "";        // optional: RobloxPlayerBeta.exe, the folder it is in, or a Roblox / Versions folder; "" = auto-detect
         public bool LaunchDefaultsV2 = false;       // set once the launch method was switched to the RAM-style default
         public int LaunchDelaySec = 8;
         public bool AutoCloseLast = true;
@@ -167,8 +168,9 @@ namespace RobloxMultiHub
         public MemSettings Mem = new MemSettings();
         public bool CheckLoginsAtStartup = true;    // check every saved login when the app starts
         public bool CheckUpdates = true;            // check GitHub for a newer version at startup (notify only)
-        public int WinW = 1300;
+        public int WinW = 1440;                      // wide enough for the right-hand pane to show a whole page (see MainForm.OnShown)
         public int WinH = 780;
+        public bool WideLayoutV2 = false;            // set once the saved window width was raised to the new, wider default
 
         // Discord webhook alerts (opt-in). The URL is only ever sent to Discord.
         public bool Webhook = false;

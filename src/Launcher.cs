@@ -280,8 +280,86 @@ namespace RobloxMultiHub
             return sp > 0 ? command.Substring(0, sp) : command;
         }
 
+        // ---------- custom Roblox location (Settings > Launching > Roblox location) ----------
+        // For Roblox installs in an unusual place (custom / portable install, another drive, a bootstrapper's own folder).
+        // Accepted: the RobloxPlayerBeta.exe file itself, the folder that holds it, a "Versions" folder, or a Roblox
+        // root folder that contains a "Versions" folder (the newest version inside wins).
+        // Returns the full path of RobloxPlayerBeta.exe, or null with a short reason in 'why'.
+        public static string ResolveRobloxPath(string input, out string why)
+        {
+            why = null;
+            string path = (input ?? "").Trim().Trim('"');
+            if (path.Length == 0) { why = "no path entered"; return null; }
+            try
+            {
+                path = Environment.ExpandEnvironmentVariables(path);
+                if (File.Exists(path))
+                {
+                    if (string.Equals(Path.GetFileName(path), ProcName + ".exe", StringComparison.OrdinalIgnoreCase))
+                        return Path.GetFullPath(path);
+                    why = "that file is not " + ProcName + ".exe";
+                    return null;
+                }
+                if (!Directory.Exists(path)) { why = "that path does not exist"; return null; }
+
+                string here = Path.Combine(path, ProcName + ".exe");
+                if (File.Exists(here)) return Path.GetFullPath(here);
+
+                string versions = Path.Combine(path, "Versions");
+                string best = NewestVersionExe(Directory.Exists(versions) ? versions : path);
+                if (best != null) return Path.GetFullPath(best);
+
+                why = "no " + ProcName + ".exe was found in that folder";
+                return null;
+            }
+            catch (Exception ex) { why = ex.Message; return null; }
+        }
+
+        static string customWarned = "";
+        static bool customProtocolNoted;
+
+        // The usable custom location from Settings, or null when none is set or it does not work
+        // (a bad path is reported once in the log; callers then fall back to auto-detect).
+        public static string CustomRobloxExe()
+        {
+            string cfg = Store.Settings.CustomRobloxPath;
+            if (string.IsNullOrEmpty(cfg) || cfg.Trim().Length == 0) return null;
+            string why;
+            string exe = ResolveRobloxPath(cfg, out why);
+            if (exe == null)
+            {
+                string key = cfg + "|" + why;
+                if (key != customWarned)
+                {
+                    customWarned = key;
+                    Log.Write("Custom Roblox location '" + cfg + "' cannot be used (" + why + ") - using auto-detect instead.");
+                }
+            }
+            return exe;
+        }
+
+        // The RobloxPlayerBeta.exe that was written most recently inside any subfolder (version-xxxx) of rootDir.
+        static string NewestVersionExe(string rootDir)
+        {
+            if (!Directory.Exists(rootDir)) return null;
+            string best = null;
+            DateTime bestTime = DateTime.MinValue;
+            foreach (string d in Directory.GetDirectories(rootDir))
+            {
+                string exe = Path.Combine(d, ProcName + ".exe");
+                if (!File.Exists(exe)) continue;
+                DateTime t = File.GetLastWriteTime(exe);
+                if (t > bestTime) { bestTime = t; best = exe; }
+            }
+            return best;
+        }
+
         public static string FindRobloxExe()
         {
+            // 0) a location chosen in Settings always wins
+            string custom = CustomRobloxExe();
+            if (custom != null) return custom;
+
             // the protocol handler can be registered per-user or per-machine; HKCR shows both
             RegistryKey[][] roots = new RegistryKey[][]
             {
@@ -323,16 +401,7 @@ namespace RobloxMultiHub
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Roblox", "Versions")
                 })
                 {
-                    if (!Directory.Exists(rootDir)) continue;
-                    string best = null;
-                    DateTime bestTime = DateTime.MinValue;
-                    foreach (string d in Directory.GetDirectories(rootDir))
-                    {
-                        string exe = Path.Combine(d, ProcName + ".exe");
-                        if (!File.Exists(exe)) continue;
-                        DateTime t = File.GetLastWriteTime(exe);
-                        if (t > bestTime) { bestTime = t; best = exe; }
-                    }
+                    string best = NewestVersionExe(rootDir);
                     if (best != null) return best;
                 }
             }
@@ -393,6 +462,13 @@ namespace RobloxMultiHub
                 string roblox = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox");
                 if (DirTouchedWithin(Path.Combine(roblox, "Downloads"), 90)) return true;   // bootstrapper downloads here
                 if (DirTouchedWithin(Path.Combine(roblox, "Versions"), 90)) return true;     // a version folder is being installed
+                string custom = CustomRobloxExe();
+                if (custom != null)
+                {
+                    string vdir = Path.GetDirectoryName(Path.GetDirectoryName(custom));       // ...\Versions when the exe sits in a version folder
+                    if (vdir != null && string.Equals(Path.GetFileName(vdir), "Versions", StringComparison.OrdinalIgnoreCase)
+                        && DirTouchedWithin(vdir, 90)) return true;
+                }
             }
             catch (Exception) { }
             return false;
@@ -852,6 +928,11 @@ namespace RobloxMultiHub
 
                 bool direct = Store.Settings.LaunchMethod != "Protocol";
                 string exe = FindRobloxExe();
+                if (!direct && !customProtocolNoted && CustomRobloxExe() != null)
+                {
+                    customProtocolNoted = true;
+                    log(who + "NOTE: a custom Roblox location is set, but the 'roblox-player link' method lets Windows decide which Roblox opens. To always start your custom install use Direct (Settings > Launching), but Roblox may then ask accounts for human verification.");
+                }
                 if (direct && exe == null) { log(who + "Roblox was not found. Install it from roblox.com (or switch the launch method to Protocol in Settings)."); return false; }
                 if (exe != null) WriteClientSettings(exe);
                 ApplyVolume(log);
