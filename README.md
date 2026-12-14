@@ -23,6 +23,9 @@ This repository is a fork of [Roblox-MultiHub/Roblox-MultiHub](https://github.co
 ## What's new in this fork
 
 - **Custom Roblox location.** *Settings → Launching → Roblox location* lets you point the app at a Roblox install that is not in the usual place (custom or portable installs, another drive, a bootstrapper's own folder). Leave it empty to keep the automatic detection. See [Using a custom Roblox install](#using-a-custom-roblox-install).
+- **Portable mode.** A `portable.txt` next to the exe (or `--datadir "<folder>"`) keeps accounts and settings beside the program. See [Portable mode](#portable-mode).
+- **Progress window for Update now**, with a progress bar and a Cancel button.
+- **Permanent tests** in `tests\`, run on every push by CI. See [Running the tests](#running-the-tests).
 - **Update now.** When a newer version exists you can update inside the app: it downloads `RobloxMultiHub.exe` from the GitHub release, checks its SHA-256 against the release's `.sha256` file, swaps the exe and restarts. Nothing is downloaded unless you say Yes. See [Updating](#updating).
 - **Updater points at this repository** instead of the original project.
 - **Scan for Roblox installs** and a **Roblox location per account**. See [Using a custom Roblox install](#using-a-custom-roblox-install).
@@ -163,7 +166,7 @@ The app only recognizes a client named `RobloxPlayerBeta.exe`.
 
 MultiHub asks GitHub once at startup (you can turn that off in Settings) whether a newer release exists. If it does you get a question:
 
-- **Yes, update now:** the app downloads `RobloxMultiHub.exe` from that release, compares its SHA-256 with the release's `RobloxMultiHub.exe.sha256`, and only if they match swaps it in: the running exe is renamed to `RobloxMultiHub.exe.old`, the new one takes its place, and MultiHub restarts (the `.old` file is removed at the next start). A mismatch, a wrong size, a non-exe file or a failed download changes nothing.
+- **Yes, update now:** a progress window shows each step and the megabytes downloaded, and **Cancel** stops the download and changes nothing. The app downloads `RobloxMultiHub.exe` from that release, compares its SHA-256 with the release's `RobloxMultiHub.exe.sha256`, and only if they match swaps it in: the running exe is renamed to `RobloxMultiHub.exe.old`, the new one takes its place, and MultiHub restarts (the `.old` file is removed at the next start). A mismatch, a wrong size, a non-exe file or a failed download changes nothing.
 - **No:** open the release page instead. **Cancel:** not now.
 
 Things to know:
@@ -173,9 +176,30 @@ Things to know:
 - Updating in place needs a folder you can write to (an install from `RobloxMultiHub-Setup.exe` goes to your user profile, so it works). If renaming fails you get a message and nothing is changed.
 - An updater that downloads and replaces an exe is the kind of behaviour some antivirus programs dislike. It only runs when you click Yes.
 
+## Portable mode
+
+By default MultiHub keeps its data in `%AppData%\RobloxMultiHub`. Portable mode keeps it somewhere else, for example next to the exe on a USB stick, in a second copy, or in a throwaway test profile.
+
+| How | Where the data goes |
+|---|---|
+| **Settings → Make portable...** (does the next row for you, and copies your data) | a `Data` folder beside the exe |
+| a `portable.txt` next to `RobloxMultiHub.exe`, empty | a `Data` folder beside the exe |
+| the same file with a folder on its first line (relative to the exe, or a full path; `%ENVVARS%` work; lines starting with `#` are comments) | that folder |
+| start with `--datadir "D:\MultiHubData"` (or `--datadir=D:\MultiHubData`) | that folder; wins over `portable.txt` |
+| neither | `%AppData%\RobloxMultiHub` as before |
+
+Things to know:
+
+- **The button does everything.** *Settings → Security → Make portable...* (below "Back up now" and "Open data folder") copies your accounts, settings and backups into the `Data` folder (it never overwrites a file that is already there), creates `portable.txt` and restarts MultiHub. Your normal data stays where it was. With portable mode on, the same place shows **Turn portable mode off...**, which only deletes `portable.txt` and restarts; the `Data` folder is kept.
+- **By hand: start empty, or bring your data.** Creating `portable.txt` yourself starts with a new, empty data folder. To keep your accounts, close MultiHub first and copy everything from `%AppData%\RobloxMultiHub` into it.
+- **Moving between PCs needs a password.** By default the accounts file is encrypted with your Windows account, so it only opens for you on this PC. For a folder you carry around, set a password first (*Settings → Protect your accounts with your own password*).
+- **Do not share the data folder.** Normally accounts live outside the program folder so you can share the exe safely. In portable mode they sit beside it.
+- **Settings shows the data folder** and which rule chose it. If the chosen folder cannot be written, MultiHub tells you and uses `%AppData%` instead.
+- **Update now, the RAM cleaner helper and the restart after an update keep using the same folder.** *Start with Windows* is not portable: it stores the exe's path in the registry.
+
 ## Where your data lives
 
-Everything is stored on your PC in `%AppData%\RobloxMultiHub`:
+Normally everything is stored on your PC in `%AppData%\RobloxMultiHub` (or in your [portable data folder](#portable-mode)):
 
 | File | What it is |
 |---|---|
@@ -193,6 +217,7 @@ Nothing is uploaded anywhere. The app only talks to Roblox.
 | `installer\` | Inno Setup script plus `install.ps1` / `uninstall.ps1`. |
 | `Build.bat`, `START HERE - Build and Run.bat`, `Rebuild ...bat` | Build and run helpers. |
 | `app.ico`, `app.manifest` | Icon and manifest embedded in the exe. |
+| `tests\` | The tests (`run-tests.bat` runs them) and their small harness. |
 | `site\` | The project's web page. |
 | `.github\workflows\build.yml` | CI: builds the exe on `windows-latest` with the same `csc` command and uploads it as the `RobloxMultiHub` artifact, and publishes a GitHub Release when `VERSION` is new (see Option D). |
 | `CHANGELOG.md`, `VERSION` | History and current version. |
@@ -202,6 +227,12 @@ Nothing is uploaded anywhere. The app only talks to Roblox.
 - The built-in compiler is C# 5. Do not use `$"..."`, `?.`, `=>` members, `nameof` or `out var`.
 - To add a setting: add a field to `AppSettings` in `src\Models.cs` (old settings files simply get the default), add its control in `src\MainForm.Settings.cs`, and wire it in `SyncSettingsControls` and `OnSettingChanged`.
 
+### Running the tests
+
+`tests\run-tests.bat` compiles the app as a library and the tests next to it with the same Windows compiler as `Build.bat`, then runs them. It prints PASS / FAIL for each check and the number of failures is the exit code. CI runs the same thing on every push and pull request, before it uploads the exe, so a failing test means no artifact and no release.
+
+The tests cover the Roblox location and the settings files, scanning for installs, the Roblox each account starts with, version order (betas included), the verified download (against a tiny web server started by the tests, including Cancel), the exe swap, and portable mode. To add a test, put a `T.Check("what it proves", condition)` in the matching file in `tests\` (or add a new file and call it from `tests\Program.cs`). Like the app, the tests must compile as C# 5.
+
 ### Publishing a release
 
 Releases are automatic. To ship a new version:
@@ -210,7 +241,7 @@ Releases are automatic. To ship a new version:
 2. Add a `## [vX.Y.Z](...)` section at the top of `CHANGELOG.md`. Its text becomes the release notes.
 3. Push to `main`. The **Build** workflow compiles the exe and, because `v<VERSION>` does not exist yet, creates the release with `RobloxMultiHub.exe`, `RobloxMultiHub-Setup.exe` and a `.sha256` file for each attached. Keep the names `RobloxMultiHub.exe` and `RobloxMultiHub.exe.sha256`: the in-app **Update now** downloads exactly those two.
 
-Pushes that do not change `VERSION` only build and upload the artifact; an existing release is never overwritten. The workflow stops with a clear error if `AssemblyInfo.cs`, the installer script or `CHANGELOG.md` do not match `VERSION`. To redo a release, delete that release and its tag on GitHub, then re-run the workflow from the Actions tab.
+A version with a dash, like `1.4.9-beta1`, is published as a **pre-release**: GitHub never calls it "latest", and the in-app update check only looks at the latest release, so nobody is offered it. A `-beta1` label sorts below the same version without it, so pick the next number for a beta of new work (`1.4.10-beta1`). Pushes that do not change `VERSION` only build and upload the artifact; an existing release is never overwritten. The workflow stops with a clear error if `AssemblyInfo.cs`, the installer script or `CHANGELOG.md` do not match `VERSION`. To redo a release, delete that release and its tag on GitHub, then re-run the workflow from the Actions tab.
 
 ## ⚠️ Warning: use at your own risk
 

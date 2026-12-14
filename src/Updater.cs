@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -40,6 +41,9 @@ namespace RobloxMultiHub
         // Downloads are only accepted from this release area (a field so tests can point it at a local server).
         public static string AllowedDownloadPrefix = "https://github.com/" + Repo + "/releases/download/";
         const long MaxExeBytes = 80L * 1024 * 1024;
+
+        // What DownloadVerified returns when the user cancelled (not an error).
+        public const string Cancelled = "Cancelled.";
 
         static readonly HttpClient Http = new HttpClient();
         static Updater()
@@ -102,14 +106,21 @@ namespace RobloxMultiHub
             return info;
         }
 
-        static int[] Parse(string v)
+        // "1.4.9-beta1+build5" -> numbers 1.4.9.0, pre-release "beta1" (build metadata after + is ignored)
+        static int[] ParseCore(string v, out string pre)
         {
+            pre = "";
+            string t = (v ?? "").Trim();
+            int plus = t.IndexOf('+');
+            if (plus >= 0) t = t.Substring(0, plus);
+            int dash = t.IndexOf('-');
+            if (dash >= 0) { pre = t.Substring(dash + 1); t = t.Substring(0, dash); }
             List<int> parts = new List<int>();
-            foreach (string s in (v ?? "").Split('.'))
+            foreach (string part in t.Split('.'))
             {
                 int n;
                 string digits = "";
-                foreach (char c in s) { if (c >= '0' && c <= '9') digits += c; else break; }
+                foreach (char c in part) { if (c >= '0' && c <= '9') digits += c; else break; }
                 int.TryParse(digits, out n);
                 parts.Add(n);
             }
@@ -117,18 +128,49 @@ namespace RobloxMultiHub
             return parts.ToArray();
         }
 
-        // True if "latest" is a higher version than "current".
+        // Compares two pre-release labels such as "beta1" and "beta2" (letters first, then the number, "beta10" > "beta2").
+        static int ComparePre(string a, string b)
+        {
+            string[] x = a.Split('.');
+            string[] y = b.Split('.');
+            for (int i = 0; i < Math.Max(x.Length, y.Length); i++)
+            {
+                if (i >= x.Length) return -1;          // fewer fields = older
+                if (i >= y.Length) return 1;
+                int c = CompareField(x[i], y[i]);
+                if (c != 0) return c;
+            }
+            return 0;
+        }
+
+        static int CompareField(string a, string b)
+        {
+            string ta = a.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+            string tb = b.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+            int c = string.Compare(ta, tb, StringComparison.OrdinalIgnoreCase);
+            if (c != 0) return c;
+            int na, nb;
+            int.TryParse(a.Substring(ta.Length), out na);
+            int.TryParse(b.Substring(tb.Length), out nb);
+            return na.CompareTo(nb);
+        }
+
+        // True if "latest" is a higher version than "current". A pre-release is older than its final version.
         public static bool IsNewer(string latest, string current)
         {
             if (string.IsNullOrEmpty(latest)) return false;
-            int[] a = Parse(latest);
-            int[] b = Parse(current);
+            string preA, preB;
+            int[] a = ParseCore(latest, out preA);
+            int[] b = ParseCore(current, out preB);
             for (int i = 0; i < 4; i++)
             {
                 if (a[i] > b[i]) return true;
                 if (a[i] < b[i]) return false;
             }
-            return false;
+            if (preA.Length == 0 && preB.Length == 0) return false;
+            if (preA.Length == 0) return true;      // final release vs. its beta
+            if (preB.Length == 0) return false;     // beta vs. the final release
+            return ComparePre(preA, preB) > 0;
         }
 
         // The hash out of a "sha256sum" style file ("<64 hex>  RobloxMultiHub.exe"), lower case, or null.
@@ -166,9 +208,16 @@ namespace RobloxMultiHub
             catch (Exception) { return false; }
         }
 
+        public static Task<string> DownloadVerified(UpdateInfo u, string newFile, Action<string> stage, Action<long, long> progress)
+        {
+            return DownloadVerified(u, newFile, stage, progress, CancellationToken.None);
+        }
+
         // Downloads the release exe to 'newFile' and checks it against the release's .sha256 file.
-        // Returns null when the file is good, otherwise a message; a failed download leaves nothing behind.
-        public static async Task<string> DownloadVerified(UpdateInfo u, string newFile, Action<int> progress)
+        // stage(text) says what is happening, progress(done, total) reports the bytes (total 0 = unknown).
+        // Returns null when the file is good, Cancelled when the token was cancelled, otherwise a message.
+        // A failed or cancelled download leaves nothing behind.
+        public static async Task<string> DownloadVerified(UpdateInfo u, string newFile, Action<string> stage, Action<long, long> progress, CancellationToken ct)
         {
             if (u == null || !u.CanSelfUpdate) return "This release does not have an exe and a .sha256 file to download.";
             if (!u.ExeUrl.StartsWith(AllowedDownloadPrefix, StringComparison.OrdinalIgnoreCase)
@@ -179,14 +228,22 @@ namespace RobloxMultiHub
             {
                 using (HttpClient http = NewDownloadClient())
                 {
-                    string expected = ParseSha256(await http.GetStringAsync(u.HashUrl));
+                    if (stage != null) stage("Getting the release's SHA-256...");
+                    string hashText;
+                    using (HttpResponseMessage hr = await http.GetAsync(u.HashUrl, ct))
+                    {
+                        hr.EnsureSuccessStatusCode();
+                        hashText = await hr.Content.ReadAsStringAsync();
+                    }
+                    string expected = ParseSha256(hashText);
                     if (expected == null) return "The release's .sha256 file does not contain a valid SHA-256 hash.";
                     Discard(newFile);
 
+                    if (stage != null) stage("Downloading " + ExeAsset + "...");
                     long total = u.ExeSize;
                     long done = 0;
                     string actual;
-                    using (HttpResponseMessage resp = await http.GetAsync(u.ExeUrl, HttpCompletionOption.ResponseHeadersRead))
+                    using (HttpResponseMessage resp = await http.GetAsync(u.ExeUrl, HttpCompletionOption.ResponseHeadersRead, ct))
                     {
                         resp.EnsureSuccessStatusCode();
                         if (resp.Content.Headers.ContentLength.HasValue) total = resp.Content.Headers.ContentLength.Value;
@@ -196,25 +253,22 @@ namespace RobloxMultiHub
                         using (SHA256 sha = SHA256.Create())
                         {
                             byte[] buf = new byte[81920];
-                            int last = -1;
                             int n;
-                            while ((n = await src.ReadAsync(buf, 0, buf.Length)) > 0)
+                            if (progress != null) progress(0, total);
+                            while ((n = await src.ReadAsync(buf, 0, buf.Length, ct)) > 0)
                             {
                                 done += n;
                                 if (done > MaxExeBytes) return "The download is larger than expected, so it was not used.";
                                 sha.TransformBlock(buf, 0, n, null, 0);
-                                await dst.WriteAsync(buf, 0, n);
-                                if (progress != null && total > 0)
-                                {
-                                    int pct = (int)(done * 100 / total);
-                                    if (pct != last) { last = pct; progress(pct); }
-                                }
+                                await dst.WriteAsync(buf, 0, n, ct);
+                                if (progress != null) progress(done, total);
                             }
                             sha.TransformFinalBlock(buf, 0, 0);
                             actual = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
                         }
                     }
 
+                    if (stage != null) stage("Checking the SHA-256...");
                     if (actual != expected)
                         return "The downloaded file does not match the release's SHA-256 (expected " + expected.Substring(0, 12) + "..., got " + actual.Substring(0, 12) + "...).";
                     if (u.ExeSize > 0 && done != u.ExeSize)
@@ -224,6 +278,11 @@ namespace RobloxMultiHub
                     good = true;
                     return null;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // a timeout is also reported as a cancelled task: only a cancelled token means the user said Cancel
+                return ct.IsCancellationRequested ? Cancelled : "Download failed: the connection timed out.";
             }
             catch (Exception ex)
             {
@@ -255,12 +314,15 @@ namespace RobloxMultiHub
             return null;
         }
 
-        // Starts the (new) exe and tells it which process to wait for. Returns null on success, otherwise a message.
-        public static string StartNew(string exe)
+        public static string StartNew(string exe) { return StartNew(exe, ""); }
+
+        // Starts the (new) exe and tells it which process to wait for; extraArgs are passed on (for example --datadir).
+        // Returns null on success, otherwise a message.
+        public static string StartNew(string exe, string extraArgs)
         {
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo(exe, "--updated " + Process.GetCurrentProcess().Id);
+                ProcessStartInfo psi = new ProcessStartInfo(exe, ("--updated " + Process.GetCurrentProcess().Id + " " + (extraArgs ?? "")).Trim());
                 psi.UseShellExecute = false;
                 psi.WorkingDirectory = Path.GetDirectoryName(exe);
                 using (Process p = Process.Start(psi)) { }

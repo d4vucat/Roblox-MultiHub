@@ -24,6 +24,70 @@ namespace RobloxMultiHub
 
         public static void Init() { Init(null); }
 
+        // How the data folder was chosen: "default" (%AppData%\RobloxMultiHub), "--datadir" or "portable.txt".
+        public static string DataMode = "default";
+
+        // Where the data lives. Priority: "--datadir <folder>" (or --datadir=<folder>), then a portable.txt next to the exe
+        // (empty or comments only = a "Data" folder beside the exe; or the first line is the folder, relative to the exe),
+        // otherwise null = the normal %AppData%\RobloxMultiHub. mode tells which rule applied.
+        public static string ResolveDataDir(string[] args, string exeDir, out string mode)
+        {
+            mode = "default";
+            string baseDir = string.IsNullOrEmpty(exeDir) ? Directory.GetCurrentDirectory() : exeDir;
+            for (int i = 0; args != null && i < args.Length; i++)
+            {
+                string val = null;
+                if (args[i] == "--datadir") { if (i + 1 < args.Length) val = args[i + 1]; }
+                else if (args[i].StartsWith("--datadir=", StringComparison.Ordinal)) val = args[i].Substring("--datadir=".Length);
+                if (val == null) continue;
+                val = val.Trim().Trim('"');
+                if (val.Length == 0) continue;
+                mode = "--datadir";
+                return FullDir(val, baseDir);
+            }
+            if (!string.IsNullOrEmpty(exeDir))
+            {
+                string marker = Path.Combine(exeDir, "portable.txt");
+                if (File.Exists(marker))
+                {
+                    string line = "";
+                    try
+                    {
+                        foreach (string l in File.ReadAllLines(marker))
+                        {
+                            string t = l.Trim().Trim('"');
+                            if (t.Length > 0 && !t.StartsWith("#", StringComparison.Ordinal)) { line = t; break; }
+                        }
+                    }
+                    catch (Exception) { }
+                    mode = "portable.txt";
+                    return FullDir(line.Length == 0 ? "Data" : line, baseDir);
+                }
+            }
+            return null;
+        }
+
+        static string FullDir(string dir, string baseDir)
+        {
+            dir = Environment.ExpandEnvironmentVariables(dir);
+            return Path.GetFullPath(Path.IsPathRooted(dir) ? dir : Path.Combine(baseDir, dir));
+        }
+
+        // True if the folder exists (or can be created) and can be written to.
+        public static bool CanUseDir(string dir, out string why)
+        {
+            why = null;
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".write-test-" + Guid.NewGuid().ToString("N"));
+                File.WriteAllText(probe, "x");
+                File.Delete(probe);
+                return true;
+            }
+            catch (Exception ex) { why = ex.Message; return false; }
+        }
+
         // dataDir: used by the admin memory helper, which may run under another Windows account (UAC with
         // an administrator's password) and must still use YOUR data folder.
         public static void Init(string dataDir)

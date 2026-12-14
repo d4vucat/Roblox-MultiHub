@@ -288,13 +288,24 @@ namespace RobloxMultiHub
             lblStorage = Ui.Lbl("", "muted");
             p.Row(lblStorage);
             p.Opt("Protect your accounts with your own password.",
-                "Accounts (including cookies) are always stored encrypted, in your user profile - not next to this program - so you can share the folder with the .exe without leaking logins.\n\nBy default Windows encrypts them for your Windows user. With a password they are protected by AES-256 and can be moved to another PC. If you forget the password, the accounts cannot be recovered.",
+                "Accounts (including cookies) are always stored encrypted. Normally they live in your user profile, not next to this program, so you can share the folder with the .exe without leaking logins. In portable mode (a portable.txt next to the exe, or --datadir) they live in that data folder instead: do not share it.\n\nBy default Windows encrypts them for your Windows user. With a password they are protected by AES-256 and can be moved to another PC. If you forget the password, the accounts cannot be recovered.",
                 Ui.Btn("Set / change password", 190, delegate { SetPassword(); }, ""),
                 Ui.Btn("Use Windows encryption", 190, delegate { RemovePassword(); }, ""));
             p.Opt("Backups are made automatically.",
                 "A backup of your accounts is made every time the app starts (the last 10 are kept). 'Open data folder' shows where settings, log and backups are stored.",
                 Ui.Btn("Back up now", 120, delegate { Store.Backup(); AddLog("Backup saved in " + Store.BackupDir); }, ""),
                 Ui.Btn("Open data folder", 150, delegate { OpenDataFolder(); }, ""));
+            p.Note("Data folder: " + Store.Dir + (Store.DataMode == "default" ? "" : "   (portable mode: " + Store.DataMode + ")"));
+            if (Store.DataMode == "default")
+                p.Opt("Keep everything next to the exe (portable mode).",
+                    "Portable mode keeps your accounts, settings and backups in a Data folder next to RobloxMultiHub.exe instead of in %AppData%\\RobloxMultiHub, so you can carry the folder on a USB stick or keep a separate copy.\n\n'Make portable...' copies your current data there, creates portable.txt and restarts MultiHub (the restart closes every Roblox window). Your normal data is left where it is.\n\nAccounts are encrypted with your Windows account by default and then only open on this PC: set a password above first if you want to use the folder on another PC. Advanced: you can also write a folder path in portable.txt, or start the app with --datadir.",
+                    Ui.Btn("Make portable...", 170, delegate { MakePortable(); }, ""));
+            else if (Store.DataMode == "portable.txt")
+                p.Opt("Portable mode is on.",
+                    "MultiHub keeps its data in the data folder shown above because a portable.txt sits next to the exe.\n\n'Turn portable mode off...' deletes that file and restarts MultiHub, which then uses %AppData%\\RobloxMultiHub again. The portable data folder is not deleted, and its data is not copied back.",
+                    Ui.Btn("Turn portable mode off...", 230, delegate { TurnPortableOff(); }, ""));
+            else
+                p.Note("The data folder was chosen with --datadir. Remove --datadir from the shortcut or command line to use the normal folder.");
 
             p.Section("Appearance & startup");
             cbTheme = Ui.Cmb(140, "Dark", "Light");
@@ -738,25 +749,36 @@ namespace RobloxMultiHub
             else if (r == DialogResult.No) OpenLink(u.Url, "download page");
         }
 
-        // Download -> verify -> swap the exe -> start the new copy -> close this one.
+        // Download -> verify -> swap the exe -> start the new copy -> close this one, with a progress window.
         async void UpdateNow(UpdateInfo u)
         {
             if (updating) return;
             updating = true;
+            UpdateProgress pw = null;
             try
             {
-                UseWaitCursor = true;
                 string exe = Application.ExecutablePath;
                 string newFile = exe + ".new";
+                pw = new UpdateProgress(u.Latest);
+                pw.Show(this);
+                Enabled = false;
                 AddLog("Downloading v" + u.Latest + " from GitHub...");
-                int logged = 0;
-                string err = await Updater.DownloadVerified(u, newFile, delegate(int pct)
-                {
-                    if (pct >= logged + 25) { logged = pct - pct % 25; AddLog("Downloading... " + pct + "%"); }
-                });
+                UpdateProgress w = pw;
+                string err = await Updater.DownloadVerified(u, newFile,
+                    delegate(string stage) { w.SetStep(stage); },
+                    delegate(long done, long total) { w.SetProgress(done, total); },
+                    pw.Cts.Token);
                 if (IsDisposed) return;
+                if (err == Updater.Cancelled)
+                {
+                    AddLog("Update cancelled. Nothing was changed.");
+                    return;
+                }
                 if (err == null)
                 {
+                    pw.LockCancel();
+                    pw.SetStep("Installing the new version...");
+                    pw.SetDetail("Download verified: its SHA-256 matches the release.");
                     AddLog("Download verified (its SHA-256 matches the release). Installing...");
                     err = Updater.SwapIn(exe, newFile);
                     if (err != null) Updater.Discard(newFile);
@@ -764,15 +786,21 @@ namespace RobloxMultiHub
                 if (err != null)
                 {
                     AddLog("Update failed: " + err);
+                    pw.Close();
+                    Enabled = true;
                     MessageBox.Show(this, "The update was not installed:\r\n\r\n" + err + "\r\n\r\nNothing was changed. You can download the new version by hand from the releases page.",
                         "Update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
+                pw.SetStep("Restarting MultiHub...");
+                pw.SetDetail("Roblox windows are closed and the new version opens in a moment.");
                 AddLog("Restarting MultiHub...");
-                err = Updater.StartNew(exe);
+                err = Updater.StartNew(exe, Store.DataMode == "--datadir" ? "--datadir \"" + Store.Dir + "\"" : "");
                 if (err != null)
                 {
                     AddLog("The new version is installed but could not be started: " + err);
+                    pw.Close();
+                    Enabled = true;
                     MessageBox.Show(this, "The new version is installed, but MultiHub could not start it automatically:\r\n\r\n" + err + "\r\n\r\nClose MultiHub and open it again.",
                         "Update", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
@@ -783,13 +811,73 @@ namespace RobloxMultiHub
             {
                 AddLog("Update failed: " + ex.Message);
                 Log.Error("UpdateNow", ex);
+                if (pw != null) pw.Close();
             }
             finally
             {
                 updating = false;
-                if (!IsDisposed) UseWaitCursor = false;
+                if (!IsDisposed) Enabled = true;
+                if (pw != null) pw.Dispose();
             }
         }
 
+        // ---- portable mode (Settings) ----
+        void MakePortable()
+        {
+            string exe = Application.ExecutablePath;
+            string exeDir = Path.GetDirectoryName(exe);
+            int running = Launcher.RobloxPids().Count;
+            if (MessageBox.Show(this,
+                "Portable mode will:\r\n\r\n" +
+                "  - copy your accounts and settings into\r\n    " + Path.Combine(exeDir, "Data") + "\r\n" +
+                "  - create portable.txt next to the exe\r\n" +
+                "  - restart MultiHub\r\n\r\n" +
+                "Your normal data in " + Store.Dir + " stays where it is. Restarting closes every Roblox window" + (running > 0 ? " (" + running + " running now)" : "") +
+                ". If your accounts file has a password you are asked for it again.\r\n\r\nContinue?",
+                "Make portable", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            Store.SaveSettings();
+            Store.SaveAccounts();
+            string dataDir;
+            string err = Portable.Enable(exeDir, Store.Dir, out dataDir);
+            if (err != null)
+            {
+                AddLog("Portable mode failed: " + err);
+                MessageBox.Show(this, "Portable mode could not be set up:\r\n\r\n" + err + "\r\n\r\nNothing was changed.", "Make portable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            AddLog("Portable mode is on: your data was copied to " + dataDir + ". Restarting...");
+            RestartApp();
+        }
+
+        void TurnPortableOff()
+        {
+            string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+            if (MessageBox.Show(this,
+                "MultiHub will delete portable.txt and restart, and then use the normal data folder (%AppData%\\RobloxMultiHub) again.\r\n\r\n" +
+                "The portable data in " + Store.Dir + " is not deleted and is not copied back. Restarting closes every Roblox window.\r\n\r\nContinue?",
+                "Turn portable mode off", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            string err = Portable.Disable(exeDir);
+            if (err != null)
+            {
+                AddLog("Could not turn portable mode off: " + err);
+                MessageBox.Show(this, "portable.txt could not be deleted:\r\n\r\n" + err, "Turn portable mode off", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            AddLog("Portable mode is off. Restarting...");
+            RestartApp();
+        }
+
+        // Starts a new copy of this exe (it waits for this one to finish closing) and closes this one.
+        void RestartApp()
+        {
+            string err = Updater.StartNew(Application.ExecutablePath, "");
+            if (err != null)
+            {
+                AddLog("Could not restart: " + err);
+                MessageBox.Show(this, "The setting was changed, but MultiHub could not restart itself:\r\n\r\n" + err + "\r\n\r\nClose MultiHub and open it again.", "Restart", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            Close();
+        }
     }
 }

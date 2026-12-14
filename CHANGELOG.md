@@ -2,6 +2,18 @@
 
 All notable changes to Roblox MultiHub. Newest first. Versions link to their release.
 
+## [v1.4.9-beta1](https://github.com/d4vucat/Roblox-MultiHub/releases/tag/v1.4.9-beta1)
+
+- **Pre-release.** This is a beta: it is published as a GitHub pre-release, so the in-app update check never offers it. Download it from the release page. Note that a version label like `-beta1` sorts *below* the same version without it, so `1.4.9-beta1` counts as older than the final `1.4.9`.
+
+- **Portable mode.** Put a `portable.txt` next to `RobloxMultiHub.exe` (empty = a `Data` folder beside the exe, or write a folder path in it), or start the app with `--datadir "<folder>"`, and accounts, settings, backups and the log live there instead of in `%AppData%`. **Settings > Make portable...** does it for you: it copies your data into the `Data` folder, creates `portable.txt` and restarts (and **Turn portable mode off...** reverses it without deleting anything). Settings shows which data folder is in use. If that folder cannot be written the app says so and falls back to `%AppData%`. See the README.
+
+- **Progress window for Update now.** A window now shows each step (getting the hash, downloading, checking the SHA-256, installing, restarting), a progress bar with the megabytes done, and a **Cancel** button that stops the download and changes nothing. The activity log lines are still written.
+
+- **Permanent tests.** The checks written for the earlier versions now live in `tests\` (123 of them: Roblox location, scanning, per-account Roblox, version order, the verified download with cancel, the exe swap, portable mode). `tests\run-tests.bat` runs them locally and CI runs them on every push: a failing test stops the build, so nothing gets released.
+
+- **Version order understands betas.** `1.4.9-beta2` is newer than `1.4.9-beta1`, a final release is newer than its betas, and CI accepts versions like `1.4.9-beta1` and publishes them as pre-releases.
+
 ## [v1.4.9](https://github.com/d4vucat/Roblox-MultiHub/releases/tag/v1.4.9)
 
 - **Update now.** When a newer version exists you can answer **Yes** to update inside the app: MultiHub downloads `RobloxMultiHub.exe` from the GitHub release, compares its SHA-256 with the release's `.sha256` file, swaps the exe (the old one is kept as `RobloxMultiHub.exe.old` until the next start) and restarts. Nothing is downloaded unless you say Yes. The hash comes from the same release, so it catches a broken download, not a tampered release. Restarting closes every Roblox window.

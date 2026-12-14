@@ -45,7 +45,23 @@ namespace RobloxMultiHub
                 return;
             }
 
-            Store.Init();
+            // Where the data lives: --datadir, or a portable.txt next to the exe, or the normal %AppData% folder
+            string mode;
+            string dataDir = Store.ResolveDataDir(args, System.IO.Path.GetDirectoryName(Application.ExecutablePath), out mode);
+            if (dataDir != null)
+            {
+                string why;
+                if (!Store.CanUseDir(dataDir, out why))
+                {
+                    MessageBox.Show("The data folder chosen by " + mode + " cannot be used:\r\n\r\n" + dataDir + "\r\n\r\n" + why
+                        + "\r\n\r\nMultiHub starts with the normal data folder (%AppData%\\RobloxMultiHub) instead.",
+                        "Roblox MultiHub", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    dataDir = null;
+                    mode = "default";
+                }
+            }
+            Store.DataMode = mode;
+            Store.Init(dataDir);
             Updater.CleanupAfterUpdate();
             Lang.Init();
             Theme.Set(Store.Settings.Theme != "Light");

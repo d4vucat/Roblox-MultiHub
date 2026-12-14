@@ -1,12 +1,15 @@
 name: Build
 
 # Builds RobloxMultiHub.exe from source on a clean Windows runner.
-#   - every push and pull request: compile, print the SHA-256, upload the exe as an artifact
+#   - every push and pull request: compile, run the tests (tests\), print the SHA-256, upload the exe as an
+#     artifact. A failing test fails the run, so nothing gets released
 #   - pushes and manual runs (not pull requests): also build the Inno Setup installer
 #     (installer\RobloxMultiHub.iss) and upload it as a second artifact
 #   - push to main (or a manual run on main): if VERSION names a release that does not exist
 #     yet, publish GitHub Release v<VERSION> with RobloxMultiHub.exe and RobloxMultiHub-Setup.exe
 #     plus their SHA-256 files. The release notes are the matching section of CHANGELOG.md.
+#     A version with a dash (1.4.9-beta1) is published as a pre-release: it is never "latest", so
+#     the in-app update check does not offer it to anyone.
 #     See "Publishing a release" in README.md. The in-app "Update now" downloads RobloxMultiHub.exe
 #     and RobloxMultiHub.exe.sha256 from that release, so keep those two names.
 
@@ -39,6 +42,22 @@ jobs:
             /recurse:src\*.cs
           if (-not (Test-Path RobloxMultiHub.exe)) { Write-Error "Build produced no exe"; exit 1 }
           Get-FileHash RobloxMultiHub.exe -Algorithm SHA256
+
+      - name: Run the tests
+        shell: pwsh
+        run: |
+          $csc = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (-not (Test-Path $csc)) { $csc = "$env:windir\Microsoft.NET\Framework\v4.0.30319\csc.exe" }
+          $refs = @("/r:System.dll", "/r:System.Core.dll", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll",
+                    "/r:System.Web.Extensions.dll", "/r:System.Net.Http.dll", "/r:System.Security.dll", "/r:System.Management.dll")
+          New-Item -ItemType Directory -Force tests\bin | Out-Null
+          # the app as a library, then the tests that use it
+          & $csc /nologo /target:library /out:tests\bin\RobloxMultiHubApp.dll "/nowarn:0168,0219,0414,0649,0169,0067" @refs /recurse:src\*.cs
+          if ($LASTEXITCODE -ne 0) { Write-Error "The app library did not compile"; exit 1 }
+          & $csc /nologo /target:exe /out:tests\bin\RunTests.exe /r:tests\bin\RobloxMultiHubApp.dll @refs tests\*.cs
+          if ($LASTEXITCODE -ne 0) { Write-Error "The tests did not compile"; exit 1 }
+          & tests\bin\RunTests.exe
+          if ($LASTEXITCODE -ne 0) { Write-Error "$LASTEXITCODE test(s) failed"; exit 1 }
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -107,8 +126,8 @@ jobs:
         shell: bash
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::VERSION must look like 1.2.3 (found '$VER')"; exit 1
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::VERSION must look like 1.2.3 or 1.2.3-beta1 (found '$VER')"; exit 1
           fi
           if ! grep -q "AssemblyInformationalVersion(\"$VER\")" src/AssemblyInfo.cs; then
             echo "::error::src/AssemblyInfo.cs does not say $VER. Update it to match VERSION."; exit 1
@@ -149,6 +168,10 @@ jobs:
             echo "- \`RobloxMultiHub-Setup.exe\` - the installer (per user, no admin rights). SHA-256: \`$SETUP_HASH\`"
             echo
             echo "Built by GitHub Actions from this commit. The files are not code-signed, so Windows SmartScreen may warn."
+            if [[ "$VER" == *-* ]]; then
+              echo
+              echo "**This is a pre-release.** The in-app update check does not offer it, so download it from this page to try it."
+            fi
           } >> notes.md
           cat notes.md
 
@@ -157,5 +180,7 @@ jobs:
         shell: bash
         run: |
           VER="${{ steps.ver.outputs.version }}"
+          FLAGS=""
+          if [[ "$VER" == *-* ]]; then FLAGS="--prerelease"; fi
           gh release create "v$VER" RobloxMultiHub.exe RobloxMultiHub.exe.sha256 RobloxMultiHub-Setup.exe RobloxMultiHub-Setup.exe.sha256 \
-            --title "v$VER" --notes-file notes.md --target "$GITHUB_SHA"
+            --title "v$VER" --notes-file notes.md --target "$GITHUB_SHA" $FLAGS
