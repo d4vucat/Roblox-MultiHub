@@ -17,6 +17,8 @@ namespace RobloxMultiHub
         public static string AccountsPath;
         public static string BackupDir;
         public static AppSettings Settings = new AppSettings();
+        public static Prefs Prefs = new Prefs();
+        public static string PrefsPath;
         public static List<Account> Accounts = new List<Account>();
         public static string Password;            // null = DPAPI mode
         public static bool Loaded;                // never overwrite the file until it loaded successfully
@@ -97,8 +99,10 @@ namespace RobloxMultiHub
             BackupDir = Path.Combine(Dir, "Backups");
             SettingsPath = Path.Combine(Dir, "settings.json");
             AccountsPath = Path.Combine(Dir, "accounts.dat");
+            PrefsPath = Path.Combine(Dir, "prefs.json");
             Log.Init(Dir);
             LoadSettings();
+            LoadPrefs();
         }
 
         public static void LoadSettings()
@@ -142,6 +146,27 @@ namespace RobloxMultiHub
         {
             try { AtomicWrite(SettingsPath, Encoding.UTF8.GetBytes(Json.To(Settings))); }
             catch (Exception ex) { Log.Error("SaveSettings", ex); }
+        }
+
+        public static void LoadPrefs()
+        {
+            Prefs = new Prefs();
+            try
+            {
+                if (File.Exists(PrefsPath)) Prefs = Json.From<Prefs>(File.ReadAllText(PrefsPath, Encoding.UTF8)) ?? new Prefs();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("LoadPrefs", ex);
+                try { File.Copy(PrefsPath, PrefsPath + ".bad", true); } catch (Exception) { }   // keep it before it is overwritten
+            }
+            Prefs.Normalize();
+        }
+
+        public static void SavePrefs()
+        {
+            try { AtomicWrite(PrefsPath, Encoding.UTF8.GetBytes(Json.To(Prefs))); }
+            catch (Exception ex) { Log.Error("SavePrefs", ex); }
         }
 
         public static bool AccountsFileIsPasswordProtected()

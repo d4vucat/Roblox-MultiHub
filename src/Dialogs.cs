@@ -317,6 +317,8 @@ namespace RobloxMultiHub
 
             RoundTextBox alias = AddField(f, Mixed("Alias (nickname shown in the list)", cAlias), cAlias, ref y);
             RoundTextBox desc = AddField(f, Mixed("Description / notes", cDesc), cDesc, ref y);
+            string cTitle = Common(list, x => Store.Prefs.AccountTitle(x.Id));
+            RoundTextBox title = AddField(f, Mixed("Window title, e.g. {index} - {name}  (needs Layout > Rename windows)", cTitle), cTitle, ref y);
 
             Put(f, Ui.Lbl(Mixed("Group (type a new name to create a group)", cGroup), "muted"), 16, y);
             DarkCombo grp = new DarkCombo();
@@ -379,6 +381,11 @@ namespace RobloxMultiHub
             {
                 string v;
                 if (Changed(cAlias, alias.Text.Trim(), out v)) foreach (Account x in list) x.Alias = v;
+                if (Changed(cTitle, title.Text.Trim(), out v))
+                {
+                    foreach (Account x in list) Store.Prefs.SetAccountTitle(x.Id, v);
+                    Store.SavePrefs();
+                }
                 if (Changed(cDesc, desc.Text.Trim(), out v)) foreach (Account x in list) x.Description = v;
                 if (Changed(cGroup, grp.Text.Trim(), out v)) foreach (Account x in list) x.Group = v;
                 if (Changed(cPass, pass.Text, out v)) foreach (Account x in list) x.Password = v;

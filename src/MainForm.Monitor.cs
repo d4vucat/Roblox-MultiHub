@@ -39,7 +39,15 @@ namespace RobloxMultiHub
             monitorHost.Padding = new Padding(0);
             monitorHost.Margin = new Padding(0);
             page.Controls.Add(monitorHost);
-            page.Resize += delegate { SizeMonitorHost(page); };
+            page.Resize += delegate
+            {
+                SizeMonitorHost(page);
+                int width = page.ClientSize.Width - sub.Left * 2;
+                if (width < 200) return;
+                sub.AutoEllipsis = true;
+                sub.Width = width;
+                lblMonitorEmpty.Width = width;
+            };
             SizeMonitorHost(page);
         }
 

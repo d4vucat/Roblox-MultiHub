@@ -181,19 +181,21 @@ namespace RobloxMultiHub.Tests
             File.WriteAllText(cur, "OLD");
             File.WriteAllText(nw, "NEW");
             string err = Updater.SwapIn(cur, nw);
-            T.Check("the new exe is in place and the old one is kept as .old", err == null && File.ReadAllText(cur) == "NEW"
-                && File.ReadAllText(cur + ".old") == "OLD" && !File.Exists(nw), err);
+            T.Check("the new exe is in place and the old one is kept as .previous", err == null && File.ReadAllText(cur) == "NEW"
+                && File.ReadAllText(cur + ".previous") == "OLD" && !File.Exists(nw), err);
             File.WriteAllText(nw, "NEWER");
             err = Updater.SwapIn(cur, nw);
-            T.Check("an earlier .old is replaced", err == null && File.ReadAllText(cur) == "NEWER" && File.ReadAllText(cur + ".old") == "NEW", err);
-            File.Delete(cur + ".old");
+            T.Check("an earlier .previous is replaced", err == null && File.ReadAllText(cur) == "NEWER" && File.ReadAllText(cur + ".previous") == "NEW"
+                && !File.Exists(cur + ".previous.older"), err);
             File.WriteAllText(cur, "KEEP");
             err = Updater.SwapIn(cur, Path.Combine(root, "app", "does-not-exist.new"));
-            T.Check("a missing new file gives an error and the original is restored", err != null && File.ReadAllText(cur) == "KEEP" && !File.Exists(cur + ".old"), err);
+            T.Check("a missing new file gives an error, keeps the exe and the rollback copy", err != null && File.ReadAllText(cur) == "KEEP"
+                && File.ReadAllText(cur + ".previous") == "NEW", err);
             File.WriteAllText(cur + ".old", "o");
             File.WriteAllText(cur + ".new", "n");
             Updater.CleanupAfterUpdate(cur);
-            T.Check("cleanup removes .old and .new and keeps the exe", !File.Exists(cur + ".old") && !File.Exists(cur + ".new") && File.Exists(cur));
+            T.Check("cleanup removes .new and keeps the exe", !File.Exists(cur + ".new") && File.Exists(cur));
+            T.Check("an .old left by an older updater becomes the rollback copy", !File.Exists(cur + ".old") && File.ReadAllText(cur + ".previous") == "o");
             System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
             Updater.WaitForPreviousCopy(new string[0]);
             Updater.WaitForPreviousCopy(new string[] { "--updated", "999999" });

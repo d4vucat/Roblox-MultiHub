@@ -13,6 +13,7 @@ namespace RobloxMultiHub.Tests
                 ScanTests.Run();
                 UpdaterTests.Run();
                 PortableTests.Run();
+                FeatureTests.Run();
             }
             catch (Exception ex)
             {

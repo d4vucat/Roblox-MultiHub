@@ -7,6 +7,8 @@ namespace RobloxMultiHub
     static class Program
     {
         static Mutex single;
+        const string MutexName = "RobloxMultiHub_SingleInstance_v1";
+        const string ShowSignalName = "RobloxMultiHub_Show_v1";
 
         [STAThread]
         static void Main(string[] args)
@@ -33,15 +35,19 @@ namespace RobloxMultiHub
                 return;
             }
 
+            // For a new version that does not start: swap the kept previous exe back in, before anything else runs.
+            if (Array.IndexOf(args, "--rollback") >= 0) { RollBackFromCommandLine(); return; }
+
             // After "Update now" the new copy is started while the old one is still closing: wait for it first.
             Updater.WaitForPreviousCopy(args);
 
             // Two copies of this app would fight over the Roblox lock, so only allow one.
             bool created;
-            single = new Mutex(true, "RobloxMultiHub_SingleInstance_v1", out created);
+            single = new Mutex(true, MutexName, out created);
             if (!created)
             {
-                MessageBox.Show("Roblox MultiHub is already running. Look for it in your taskbar.", "Roblox MultiHub", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (ShowRunningCopy()) return;
+                MessageBox.Show("Roblox MultiHub is already running. Look for it in your taskbar or tray.", "Roblox MultiHub", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -68,9 +74,45 @@ namespace RobloxMultiHub
             if (!Unlock()) return;
 
             bool minimized = Array.IndexOf(args, "--minimized") >= 0;
-            Application.Run(new MainForm(minimized));
+            MainForm main = new MainForm(minimized);
+            ListenForShow(main);
+            Application.Run(main);
             MultiInstance.Stop();
             GC.KeepAlive(single);
+        }
+
+        // Starting the program again brings the running window back, also from the tray.
+        static bool ShowRunningCopy()
+        {
+            try
+            {
+                using (EventWaitHandle signal = EventWaitHandle.OpenExisting(ShowSignalName)) signal.Set();
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        static void ListenForShow(MainForm main)
+        {
+            try
+            {
+                EventWaitHandle signal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSignalName);
+                ThreadPool.RegisterWaitForSingleObject(signal, delegate
+                {
+                    try { if (main.IsHandleCreated) main.BeginInvoke(new Action(main.ShowFromTray)); }
+                    catch (Exception ex) { Log.Error("show signal", ex); }
+                }, null, -1, false);
+            }
+            catch (Exception ex) { Log.Error("show signal", ex); }
+        }
+
+        static void RollBackFromCommandLine()
+        {
+            bool created;
+            single = new Mutex(true, MutexName, out created);
+            string err = created ? Updater.RollBack(Application.ExecutablePath) : "Close Roblox MultiHub first.";
+            if (err == null) err = Updater.StartNew(Application.ExecutablePath);
+            if (err != null) MessageBox.Show(err, "Roblox MultiHub", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         static bool Unlock()

@@ -99,6 +99,7 @@ namespace RobloxMultiHub
                 if (pr.Name == keep) it.Selected = true;
             }
             lvPresets.EndUpdate();
+            FillJobTargets();
 
             loadingPresets = true;
             cbStartupPreset.Items.Clear();
@@ -482,9 +483,7 @@ namespace RobloxMultiHub
                     WinRow r = RowFor(e);
                     if (r != null && e.Minimized) WindowLayout.Minimize(r.Info.Hwnd);
                 }
-                if (L.LabelTitles)
-                    foreach (WinRow r in winRows)
-                        if (r.Info.HasWindow && !string.IsNullOrEmpty(r.Info.Account)) WindowLayout.SetTitle(r.Info.Hwnd, "Roblox - " + r.Info.Account);
+                ApplyWindowTitles();
             }
             lastSet = new HashSet<IntPtr>(winRows.Where(r => r.Info.HasWindow).Select(r => r.Info.Hwnd));   // auto-capture: nothing new
             lastWinSig = "";

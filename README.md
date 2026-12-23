@@ -22,6 +22,7 @@ This repository is a fork of [Roblox-MultiHub/Roblox-MultiHub](https://github.co
 
 ## What's new in this fork
 
+- **1.4.9-beta2:** a schedule, a tray icon, reflowing pages, Settings search, per-account window titles, settings export / import, release notes with *Skip this version*, an opt-in pre-release channel and *Go back to the previous version*. See the [changelog](CHANGELOG.md).
 - **Custom Roblox location.** *Settings → Launching → Roblox location* lets you point the app at a Roblox install that is not in the usual place (custom or portable installs, another drive, a bootstrapper's own folder). Leave it empty to keep the automatic detection. See [Using a custom Roblox install](#using-a-custom-roblox-install).
 - **Portable mode.** A `portable.txt` next to the exe (or `--datadir "<folder>"`) keeps accounts and settings beside the program. See [Portable mode](#portable-mode).
 - **Progress window for Update now**, with a progress bar and a Cancel button.
@@ -164,17 +165,19 @@ The app only recognizes a client named `RobloxPlayerBeta.exe`.
 
 ## Updating
 
-MultiHub asks GitHub once at startup (you can turn that off in Settings) whether a newer release exists. If it does you get a question:
+MultiHub asks GitHub once at startup (you can turn that off in Settings) whether a newer release exists. If it does you see its release notes and choose:
 
-- **Yes, update now:** a progress window shows each step and the megabytes downloaded, and **Cancel** stops the download and changes nothing. The app downloads `RobloxMultiHub.exe` from that release, compares its SHA-256 with the release's `RobloxMultiHub.exe.sha256`, and only if they match swaps it in: the running exe is renamed to `RobloxMultiHub.exe.old`, the new one takes its place, and MultiHub restarts (the `.old` file is removed at the next start). A mismatch, a wrong size, a non-exe file or a failed download changes nothing.
-- **No:** open the release page instead. **Cancel:** not now.
+- **Update now:** a progress window shows each step and the megabytes downloaded, and **Cancel** stops the download and changes nothing. The app downloads `RobloxMultiHub.exe` from that release, compares its SHA-256 with the release's `RobloxMultiHub.exe.sha256`, and only if they match swaps it in: the running exe is renamed to `RobloxMultiHub.exe.previous`, the new one takes its place, and MultiHub restarts. The kept file is what **Go back to the previous version** uses; `RobloxMultiHub.exe --rollback` does the same from a command prompt. A mismatch, a wrong size, a non-exe file or a failed download changes nothing.
+- **Download page:** open the release page instead. **Skip this version:** do not ask about this version at startup again (a newer one is offered; *Stop skipping* in Settings undoes it). **Not now:** ask next time.
+
+**Also offer pre-releases** (Settings > Updates, off by default) includes beta versions.
 
 Things to know:
 
 - Restarting closes every Roblox window, like closing MultiHub does. If your accounts file has a password you are asked for it again.
 - The hash comes from the same release as the exe, so it catches a broken or cut-off download, not a tampered release. Only a code signature would do that; the files are not signed.
 - Updating in place needs a folder you can write to (an install from `RobloxMultiHub-Setup.exe` goes to your user profile, so it works). If renaming fails you get a message and nothing is changed.
-- An updater that downloads and replaces an exe is the kind of behaviour some antivirus programs dislike. It only runs when you click Yes.
+- An updater that downloads and replaces an exe is the kind of behaviour some antivirus programs dislike. It only runs when you click Update now.
 
 ## Portable mode
 
@@ -231,7 +234,7 @@ Nothing is uploaded anywhere. The app only talks to Roblox.
 
 `tests\run-tests.bat` compiles the app as a library and the tests next to it with the same Windows compiler as `Build.bat`, then runs them. It prints PASS / FAIL for each check and the number of failures is the exit code. CI runs the same thing on every push and pull request, before it uploads the exe, so a failing test means no artifact and no release.
 
-The tests cover the Roblox location and the settings files, scanning for installs, the Roblox each account starts with, version order (betas included), the verified download (against a tiny web server started by the tests, including Cancel), the exe swap, and portable mode. To add a test, put a `T.Check("what it proves", condition)` in the matching file in `tests\` (or add a new file and call it from `tests\Program.cs`). Like the app, the tests must compile as C# 5.
+The tests cover the Roblox location and the settings files, scanning for installs, the Roblox each account starts with, version order (betas included), the verified download (against a tiny web server started by the tests, including Cancel), the exe swap, and portable mode, the pre-release channel, rollback, the schedule, window titles and settings export / import. To add a test, put a `T.Check("what it proves", condition)` in the matching file in `tests\` (or add a new file and call it from `tests\Program.cs`). Like the app, the tests must compile as C# 5.
 
 ### Publishing a release
 
@@ -241,7 +244,7 @@ Releases are automatic. To ship a new version:
 2. Add a `## [vX.Y.Z](...)` section at the top of `CHANGELOG.md`. Its text becomes the release notes.
 3. Push to `main`. The **Build** workflow compiles the exe and, because `v<VERSION>` does not exist yet, creates the release with `RobloxMultiHub.exe`, `RobloxMultiHub-Setup.exe` and a `.sha256` file for each attached. Keep the names `RobloxMultiHub.exe` and `RobloxMultiHub.exe.sha256`: the in-app **Update now** downloads exactly those two.
 
-A version with a dash, like `1.4.9-beta1`, is published as a **pre-release**: GitHub never calls it "latest", and the in-app update check only looks at the latest release, so nobody is offered it. A `-beta1` label sorts below the same version without it, so pick the next number for a beta of new work (`1.4.10-beta1`). Pushes that do not change `VERSION` only build and upload the artifact; an existing release is never overwritten. The workflow stops with a clear error if `AssemblyInfo.cs`, the installer script or `CHANGELOG.md` do not match `VERSION`. To redo a release, delete that release and its tag on GitHub, then re-run the workflow from the Actions tab.
+A version with a dash, like `1.4.9-beta1`, is published as a **pre-release**: GitHub never calls it "latest", so the in-app update check offers it only to people who turned on *Also offer pre-releases*. A `-beta1` label sorts below the same version without it, so pick the next number for a beta of new work (`1.4.10-beta1`). Pushes that do not change `VERSION` only build and upload the artifact; an existing release is never overwritten. The workflow stops with a clear error if `AssemblyInfo.cs`, the installer script or `CHANGELOG.md` do not match `VERSION`. To redo a release, delete that release and its tag on GitHub, then re-run the workflow from the Actions tab.
 
 ## ⚠️ Warning: use at your own risk
 
@@ -272,7 +275,7 @@ See [Using a custom Roblox install](#using-a-custom-roblox-install).
 Clearing Windows' memory needs administrator rights, which is a Windows rule. Only a tiny helper runs as admin. If you say no, it still trims the Roblox windows.
 
 **My antivirus flagged it.**
-The app automates windows and input, which some antivirus programs flag as a false positive. The source is included so you can check it. Add an exclusion if needed. An exe you build yourself is not code-signed, so SmartScreen may also warn. The in-app **Update now** downloads and replaces the exe, which some antivirus programs also dislike; it only runs when you click Yes, and you can always update by downloading the release yourself.
+The app automates windows and input, which some antivirus programs flag as a false positive. The source is included so you can check it. Add an exclusion if needed. An exe you build yourself is not code-signed, so SmartScreen may also warn. The in-app **Update now** downloads and replaces the exe, which some antivirus programs also dislike; it only runs when you click Update now, and you can always update by downloading the release yourself.
 
 ## Credits and license
 

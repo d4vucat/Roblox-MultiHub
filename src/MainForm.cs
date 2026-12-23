@@ -38,6 +38,8 @@ namespace RobloxMultiHub
         const float LogClosedH = 34F, LogOpenH = 190F;
         int logClosedPx = 34, logOpenPx = 190;         // real pixel heights (DPI scaled in ScaleLayout)
         TableLayoutPanel bodyTable;
+        int splitWanted = Store.Settings.SplitW;      // the list width you chose; the window may show less
+        bool splitDragging, splitReady;
         string currentPage = "";
         readonly Dictionary<string, Panel> pages = new Dictionary<string, Panel>();
         readonly Dictionary<string, RoundButton> navButtons = new Dictionary<string, RoundButton>();
@@ -82,12 +84,13 @@ namespace RobloxMultiHub
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Math.Max(1240, Store.Settings.WinW), Math.Max(660, Store.Settings.WinH));
-            MinimumSize = new Size(1240, 660);
+            ClientSize = new Size(Math.Max(1040, Store.Settings.WinW), Math.Max(660, Store.Settings.WinH));
+            MinimumSize = new Size(1040, 660);
             FormBorderStyle = FormBorderStyle.None;          // custom chrome: the top bar is the title bar
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
             BuildUi();
+            BuildTray();
 
             Log.Line += OnLogLine;
             Avatars.Updated += OnAvatarsUpdated;
@@ -120,6 +123,9 @@ namespace RobloxMultiHub
                 cards.Clear();
                 monCards.Clear();
                 winRows.Clear();
+                cbJobTarget = null;
+                lvJobs = null;
+                btnRollBack = null;
             }
             catch (Exception) { }
 
@@ -131,6 +137,7 @@ namespace RobloxMultiHub
             BuildLayoutPage();
             BuildMonitorPage();
             BuildPresetsPage();
+            BuildSchedulePage();
             BuildPerfPage();
             BuildSettingsPage();
             BuildHelpPage();
@@ -230,13 +237,22 @@ namespace RobloxMultiHub
                 int h = statRun.NeededHeight();
                 int top = Math.Max(0, (topBar.Height - h) / 2);
                 int x = Math.Max(270, Math.Max(title.Right, sub.Right) + 50);
-                foreach (StatBlock sb in new StatBlock[] { statRun, statCpu, statRam })
+                // as the window narrows, the memory and then the CPU block give way to the multi-instance text
+                int right = topBar.Width - (int)(130 * PageBuilder.Dpi);
+                int textMin = (int)(250 * PageBuilder.Dpi), textFull = (int)(310 * PageBuilder.Dpi);
+                StatBlock[] blocks = new StatBlock[] { statRun, statCpu, statRam };
+                int shown = blocks.Length;
+                while (shown > 1 && x + blocks.Take(shown).Sum(b => b.Width + 10) + textMin > right) shown--;
+                for (int i = 0; i < blocks.Length; i++)
                 {
-                    sb.Height = h;
-                    sb.Location = new Point(x, top);
-                    x = sb.Right + 10;
+                    blocks[i].Visible = i < shown;
+                    if (i >= shown) continue;
+                    blocks[i].Height = h;
+                    blocks[i].Location = new Point(x, top);
+                    x = blocks[i].Right + 10;
                 }
-                lblMulti.Location = new Point(topBar.Width - lblMulti.Width - 130, 12);
+                lblMulti.Width = Math.Max(textMin, Math.Min(textFull, right - x));
+                lblMulti.Location = new Point(right - lblMulti.Width, 12);
                 // spacing from the buttons' REAL (text-fitted) widths: close keeps an 18px margin to
                 // the bar edge (clear of the window's 16px corner curve), min sits left of it
                 int by = Math.Max(6, (topBar.Height - btnWinClose.Height) / 2);
@@ -288,7 +304,14 @@ namespace RobloxMultiHub
             split.TabStop = false;
             split.Dock = DockStyle.Fill;
             split.Margin = Padding.Empty;
-            split.SplitterMoved += delegate { LayoutCards(); };
+            split.SplitterMoving += delegate { splitDragging = true; };
+            split.SplitterMoved += delegate
+            {
+                if (splitDragging) splitWanted = split.SplitterDistance;
+                splitDragging = false;
+                LayoutCards();
+            };
+            split.SizeChanged += delegate { FitSplit(); };
             body.Controls.Add(split, 1, 0);
 
             leftHost = new RoundPanel();
@@ -360,6 +383,7 @@ namespace RobloxMultiHub
         void ScaleLayout()
         {
             float sx = AutoScaleFactor.Width, sy = AutoScaleFactor.Height;
+            using (Graphics g = CreateGraphics()) PageBuilder.Dpi = g.DpiX / 96f;
             if (root != null) root.RowStyles[0] = new RowStyle(SizeType.Absolute, 68F * sy);
             if (bodyTable != null) bodyTable.ColumnStyles[0] = new ColumnStyle(SizeType.Absolute, 208F * sx);
             logClosedPx = Math.Max(34, (int)(LogClosedH * sy));
@@ -387,6 +411,20 @@ namespace RobloxMultiHub
             foreach (Control x in skip) if (x == c) return;
             c.MouseDown += handler;
             foreach (Control ch in c.Controls) HookHeaderDrag(ch, handler, skip);
+        }
+
+        // Your list width, but never at the cost of the page on the right: when the window narrows the list gives way,
+        // and it gets its width back when the window grows again.
+        void FitSplit()
+        {
+            if (!splitReady || split == null || WindowState == FormWindowState.Minimized) return;
+            try
+            {
+                int needRight = Math.Max(split.Panel2MinSize, (int)(440 * PageBuilder.Dpi));
+                int w = Math.Max(split.Panel1MinSize, Math.Min(splitWanted, split.Width - needRight - split.SplitterWidth));
+                if (w <= split.Width - split.Panel2MinSize - split.SplitterWidth && w != split.SplitterDistance) split.SplitterDistance = w;
+            }
+            catch (Exception ex) { Log.Error("splitter", ex); }
         }
 
         void BuildSidebar(TableLayoutPanel body)
@@ -419,6 +457,7 @@ namespace RobloxMultiHub
             top.Controls.Add(NavBtn("Layout", Lang.T("\u25A6  Layout"), false, null));
             top.Controls.Add(NavBtn("Monitor", Lang.T("\U0001F4CA  Monitor"), false, null));
             top.Controls.Add(NavBtn("Presets", Lang.T("\U0001F4BE  Presets"), false, null));
+            top.Controls.Add(NavBtn("Schedule", Lang.T("\u23F0  Schedule"), false, "Run presets or accounts at set times."));
             top.Controls.Add(NavBtn("Perf", Lang.T("⚡  Perf"), false, null));
             top.Controls.Add(NavBtn("Beta", Lang.T("\U0001F9EA  Beta"), false, "New features that are still being tested. They move to their proper page once proven."));
 
@@ -442,7 +481,7 @@ namespace RobloxMultiHub
         {
             RoundButton b = Ui.Btn(label, 178, null, "nav");
             b.Width = 178;
-            b.Height = 40;
+            b.Height = 36;                  // nine main pages have to fit the smallest window height
             b.LeftAlign = true;
             b.Margin = new Padding(0, 2, 0, 2);
             b.Click += delegate { if (macro) OpenMacro(); else ShowPage(key); };
@@ -593,32 +632,57 @@ namespace RobloxMultiHub
                 new string[] { "2", "Pick a game", "Paste a game link, a place ID or a private server on the Launch page." },
                 new string[] { "3", "Press Launch", "Launch as many accounts as you want, then line the windows up on the Layout page." }
             };
-            int cardW = 206, cardH = 158, gap = 12, x = 20, y = 96;
+            List<RoundPanel> cards3 = new List<RoundPanel>();
+            List<Label> texts = new List<Label>();
             foreach (string[] s in steps)
             {
                 RoundPanel card = new RoundPanel();
                 card.Tag = "card2";
                 card.BackColor = Theme.Panel2;
-                card.Size = new Size(cardW, cardH);
-                card.Location = new Point(x, y);
+                card.Size = new Size(206, 158);
                 Label n = Ui.Lbl(s[0], "section"); n.Font = Theme.Big; n.Location = new Point(16, 12); card.Controls.Add(n);
                 Label h = Ui.Lbl(s[1], ""); h.Font = Theme.CardName; h.Location = new Point(16, 56); card.Controls.Add(h);
-                Label d = Ui.Lbl(s[2], "muted"); d.AutoSize = false; d.Size = new Size(cardW - 32, 72); d.Location = new Point(16, 84); card.Controls.Add(d);
+                Label d = Ui.Lbl(s[2], "muted"); d.AutoSize = false; d.Size = new Size(174, 72); d.Location = new Point(16, 84); card.Controls.Add(d);
                 page.Controls.Add(card);
-                x += cardW + gap;
+                cards3.Add(card);
+                texts.Add(d);
             }
 
             RoundButton add = Ui.Btn("+  Add account", 170, null, "primary");
-            add.Height = 40; add.Location = new Point(20, y + cardH + 24);
+            add.Height = 40;
             add.Click += delegate { if (addMenu != null) addMenu.Show(add, new Point(0, add.Height)); };
             page.Controls.Add(add);
 
             RoundButton goLaunch = Ui.Btn("Go to Launch", 140, delegate { ShowPage("Launch"); }, "");
-            goLaunch.Height = 40; goLaunch.Location = new Point(206, y + cardH + 24);
+            goLaunch.Height = 40;
             page.Controls.Add(goLaunch);
+
+            EventHandler arrange = delegate
+            {
+                float dpi = PageBuilder.Dpi;
+                int width = page.ClientSize.Width - (int)(40 * dpi);
+                if (width < 200) return;
+                int gap = (int)(12 * dpi), cardH = (int)(158 * dpi);
+                int cols = Math.Max(1, Math.Min(3, (width + gap) / ((int)(200 * dpi) + gap)));
+                int cardW = Math.Min((int)(280 * dpi), (width - (cols - 1) * gap) / cols);
+                Point o = page.AutoScrollPosition;
+                sub.Width = width;
+                for (int i = 0; i < cards3.Count; i++)
+                {
+                    cards3[i].Size = new Size(cardW, cardH);
+                    cards3[i].Location = new Point((int)(20 * dpi) + (i % cols) * (cardW + gap) + o.X, (int)(96 * dpi) + (i / cols) * (cardH + gap) + o.Y);
+                    texts[i].Width = cardW - (int)(32 * dpi);
+                }
+                int below = (int)(96 * dpi) + ((cards3.Count - 1) / cols + 1) * (cardH + gap) + gap;
+                add.Location = new Point((int)(20 * dpi) + o.X, below + o.Y);
+                goLaunch.Location = new Point(add.Right + gap, add.Top);
+            };
+            page.ClientSizeChanged += arrange;
+            page.VisibleChanged += arrange;
+            arrange(page, EventArgs.Empty);
         }
 
-        static readonly string[] PageOrder = new string[] { "Home", "Launch", "Servers", "Layout", "Monitor", "Presets", "Perf", "Beta", "Settings", "Help" };
+        static readonly string[] PageOrder = new string[] { "Home", "Launch", "Servers", "Layout", "Monitor", "Presets", "Schedule", "Perf", "Beta", "Settings", "Help" };
 
         void ShowPage(string key)
         {
@@ -636,6 +700,8 @@ namespace RobloxMultiHub
             if (key == "Layout") RefreshWindowList();
             if (key == "Monitor") RefreshMonitor();
             if (key == "Presets") RefreshPresetList();
+            if (key == "Schedule") { FillJobTargets(); RefreshScheduleList(); }
+            if (key == "Settings") RefreshUpdateControls();
 
             if (fromP == null || toP == fromP) { toP.Visible = true; toP.Dock = DockStyle.Fill; toP.BringToFront(); return; }
 
@@ -774,7 +840,7 @@ namespace RobloxMultiHub
                 tickN++;
                 // Background mode: while minimized to the taskbar, keep the watcher / webhook / screenshots
                 // running but skip the purely-visual refreshes the user cannot see.
-                bool bg = Store.Settings.BackgroundLight && WindowState == FormWindowState.Minimized;
+                bool bg = Store.Settings.BackgroundLight && (WindowState == FormWindowState.Minimized || !Visible);
                 if (!bg) UpdateMultiChip();
                 AutoCaptureTick();
                 if (tickN % 2 == 0)
@@ -789,6 +855,7 @@ namespace RobloxMultiHub
                     MaxAlts.Tick();
                     RamCap.Tick();
                     DiscordRpc.Update(UsageMonitor.Count, Store.Accounts.Count);
+                    ApplyWindowTitles();
                     if (!bg)
                     {
                         UpdateStatusCells();
@@ -800,6 +867,8 @@ namespace RobloxMultiHub
                 if (!bg && currentPage == "Monitor" && tickN % 2 == 0) RefreshMonitor();
                 if (!bg && Store.Settings.ShowPresence && tickN % Math.Max(10, Store.Settings.PresenceSec) == 0) RefreshPresence();
                 if (tickN % Math.Max(10, Store.Settings.WatcherSec) == 0) RunWatcher();
+                if (tickN % 5 == 0) SchedulerTick();
+                if (!bg && currentPage == "Schedule" && tickN % 30 == 0) RefreshScheduleList();
                 if (Store.Settings.AntiAfk && (DateTime.Now - lastAntiAfk).TotalMinutes >= Math.Max(1, Store.Settings.AntiAfkMin)
                     && (macroForm == null || macroForm.IsDisposed || !macroForm.Busy)) RunAntiAfk();
             }
@@ -887,15 +956,8 @@ namespace RobloxMultiHub
                 Size = new Size(Math.Min(Width, wa.Width), Math.Min(Height, wa.Height));
                 Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
             }
-            try
-            {
-                // Keep the saved list width, but never at the cost of the right-hand pane: a page (PageW wide plus
-                // its scrollbar and padding) has to fit, otherwise buttons on the right edge are cut off.
-                int needRight = (int)((PageW + 40) * AutoScaleFactor.Width);
-                int w = Math.Min(Store.Settings.SplitW, split.Width - Math.Max(split.Panel2MinSize, needRight) - split.SplitterWidth);
-                split.SplitterDistance = Math.Max(split.Panel1MinSize, w);
-            }
-            catch (Exception ex) { Log.Error("splitter", ex); }
+            splitReady = true;
+            FitSplit();
             UpdateMultiChip();
             UsageMonitor.Update();
             UpdateStatusCells();
@@ -951,6 +1013,8 @@ namespace RobloxMultiHub
             base.OnSizeChanged(e);
             try { SetBackgroundMode(Store.Settings.BackgroundLight && WindowState == FormWindowState.Minimized); }
             catch (Exception ex) { Log.Error("bgmode", ex); }
+            if (tray != null && Store.Prefs.MinimizeToTray && !restoring && WindowState == FormWindowState.Minimized && Visible && IsHandleCreated)
+                BeginInvoke(new Action(delegate { if (!restoring && WindowState == FormWindowState.Minimized) HideToTray(); }));
         }
 
         void SetBackgroundMode(bool on)
@@ -976,15 +1040,34 @@ namespace RobloxMultiHub
             catch (Exception ex) { Log.Error("bgmode set", ex); }
         }
 
+        // Ctrl+F opens Settings with the cursor in its search box.
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.F) && tbSettingsSearch != null)
+            {
+                ShowPage("Settings");
+                tbSettingsSearch.Focus();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (!exiting && e.CloseReason == CloseReason.UserClosing && Store.Prefs.CloseToTray && tray != null)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+            DisposeTray();
             try
             {
                 if (WindowState == FormWindowState.Normal)
                 {
                     Store.Settings.WinW = ClientSize.Width;
                     Store.Settings.WinH = ClientSize.Height;
-                    Store.Settings.SplitW = split.SplitterDistance;
+                    Store.Settings.SplitW = splitWanted;
                 }
                 Store.SaveSettings();
                 Store.SaveAccounts();
@@ -1059,7 +1142,6 @@ namespace RobloxMultiHub
             RoundButton bActions = Ui.Btn("More", 52, null, "");
             bActions.Click += delegate { accMenu.Show(bActions, new Point(0, bActions.Height)); };
             Ui.Tips.SetToolTip(bActions, "Copy username/password/cookie, account details, refresh cookie, groups, sorting ... (also on right-click).");
-            bar.WrapContents = false;                    // the five buttons stay on one row
             foreach (RoundButton b in new RoundButton[] { bAdd, bEdit, bRemove, bCheck, bActions })
             {
                 b.Margin = new Padding(0, 7, 4, 7);     // centered in the 44px band, like the row below

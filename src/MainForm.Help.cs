@@ -117,6 +117,10 @@ namespace RobloxMultiHub
         {
             return new string[][]
             {
+                new string[] { "Updates, tray and schedule",
+                    "Updates: MultiHub shows what changed and lets you install, skip that version or wait. Settings > Updates can also offer pre-releases and go back to the version you had before. If a new version does not start, run RobloxMultiHub.exe --rollback.",
+                    "Tray: Settings > Tray can hide MultiHub there when you minimize or close it. The icon's menu launches, stops, runs presets and exits.",
+                    "Schedule: run a preset, launch a group or everything, or stop all windows at set times. MultiHub has to be running." },
                 new string[] { "Quick start",
                     "1. Add accounts: '+ Add account' > 'Log in with a browser'. A clean Edge / Chrome window opens on roblox.com - log in normally (captcha and 2-step verification work). The app notices the login, stores it encrypted and closes that browser. You can also paste cookies or drop a text file onto the account list.",
                     "2. Turn multi-instance on: the top right must show ACTIVE.",

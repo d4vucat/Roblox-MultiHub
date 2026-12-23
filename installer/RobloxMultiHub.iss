@@ -4,7 +4,7 @@
 ; Output: installer\Output\RobloxMultiHub-Setup.exe  (per-user, no admin needed).
 
 #define AppName "Roblox MultiHub"
-#define AppVersion "1.4.9-beta1"
+#define AppVersion "1.4.9-beta2"
 #define AppExe "RobloxMultiHub.exe"
 
 [Setup]
@@ -39,6 +39,11 @@ Source: "..\LICENSE";           DestDir: "{app}"; Flags: ignoreversion skipifsou
 [Icons]
 Name: "{group}\Roblox MultiHub"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\app.ico"
 Name: "{userdesktop}\Roblox MultiHub"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
+
+[UninstallDelete]
+Type: files; Name: "{app}\RobloxMultiHub.exe.previous"
+Type: files; Name: "{app}\RobloxMultiHub.exe.old"
+Type: files; Name: "{app}\RobloxMultiHub.exe.new"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start Roblox MultiHub"; Flags: nowait postinstall skipifsilent

@@ -2,6 +2,32 @@
 
 All notable changes to Roblox MultiHub. Newest first. Versions link to their release.
 
+## [v1.4.9-beta2](https://github.com/d4vucat/Roblox-MultiHub/releases/tag/v1.4.9-beta2)
+
+- **Pre-release.** It is offered in the app only to people who turned on **Also offer pre-releases**.
+
+- **Go back to the previous version.** The exe replaced by an update is kept as `RobloxMultiHub.exe.previous`. **Settings > Updates** swaps the two and restarts; `RobloxMultiHub.exe --rollback` does the same when a new version does not start.
+
+- **Also offer pre-releases** (Settings > Updates, off by default). The check then reads the release list and picks the newest version number, drafts ignored.
+
+- **What is new, and Skip this version.** The update question shows the release notes and can skip that one version. A newer one is offered again.
+
+- **Schedule page.** Run a preset, launch a group or every account, or stop all windows, daily, on chosen weekdays or once. A job more than 10 minutes late is skipped.
+
+- **Tray icon**, with optional minimize to tray and close to tray. Starting the program again brings the running window back.
+
+- **Pages reflow.** Rows wrap, wide controls stretch and the window can be 1040 px wide (was 1240).
+
+- **Settings search** (Ctrl+F, Esc clears).
+
+- **Window titles per account.** A global pattern on the Layout page (`{name} {username} {alias} {display} {group} {index}`) and an optional one per account, re-applied when Roblox changes the title.
+
+- **Export and import settings.** Accounts and cookies are never included, the webhook and bot token only if you ask, and an imported webhook or bot is used only after you confirm it.
+
+- The new options are stored in `prefs.json`, so going back to an older version does not erase them.
+
+- 1.4.9-beta2 already contains 1.4.9 and therefore does not offer it as an update.
+
 ## [v1.4.9-beta1](https://github.com/d4vucat/Roblox-MultiHub/releases/tag/v1.4.9-beta1)
 
 - **Pre-release.** This is a beta: it is published as a GitHub pre-release, so the in-app update check never offers it. Download it from the release page. Note that a version label like `-beta1` sorts *below* the same version without it, so `1.4.9-beta1` counts as older than the final `1.4.9`.

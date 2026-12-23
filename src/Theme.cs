@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -361,49 +362,118 @@ namespace RobloxMultiHub
     }
 
     // Sequential top-to-bottom layout inside a scrolling panel.
-    // Every function gets: its control(s), a round (i) with the long explanation, and one short line below.
+    // Every call adds one "item" that knows how to place itself for a given width, so a page can be laid out
+    // again when the pane changes size (rows wrap, wide controls stretch) or when a search hides rows.
     public class PageBuilder
     {
         public readonly Panel Host;
         public int Y = 16;
         public const int PadX = 22;
-        public int Width;
+        public int Width;                       // the design width the page is first built for
+        public static float Dpi = 1f;           // set once the window has been DPI scaled
+
+        const int MaxContent = 900;             // wider than this, lines get hard to follow
+
+        class Item
+        {
+            public List<Control> Controls = new List<Control>();
+            public Func<int, int, int> Place;   // (y, content width) -> y of the next item
+            public string Text = "";            // what the search looks through
+            public int Section;                 // 0 = the page header
+            public bool IsHeading, Sticky;
+        }
+
+        readonly List<Item> items = new List<Item>();
+        readonly Dictionary<int, string> sectionNames = new Dictionary<int, string>();
+        int section;
+        string query = "";
+        int laidOutWidth = -1;
+        float laidOutDpi = -1f;
+        bool busy;
 
         public PageBuilder(Panel host, int width)
         {
             Host = host;
             Width = width;
             host.AutoScroll = true;
+            host.ClientSizeChanged += delegate { Reflow(false); };
+            host.VisibleChanged += delegate { if (host.Visible) Reflow(false); };
+        }
+
+        static int S(int v) { return (int)Math.Round(v * Dpi); }
+
+        // Children of a scrolled panel are positioned relative to the scroll offset.
+        void Put(Control c, int x, int y)
+        {
+            Point o = Host.AutoScrollPosition;
+            c.Location = new Point(x + o.X, y + o.Y);
+        }
+
+        Item Add(Item it, params Control[] cs)
+        {
+            it.Section = section;
+            foreach (Control c in cs)
+            {
+                it.Controls.Add(c);
+                Host.Controls.Add(c);
+                it.Text += " " + TextOf(c);
+            }
+            items.Add(it);
+            Y = it.Place(Y, Width - PadX * 2);
+            return it;
+        }
+
+        static string TextOf(Control c)
+        {
+            if (c is RoundTextBox || c is NumericUpDown) return "";     // the user's values are not option names
+            string t = c is ComboBox ? "" : c.Text;
+            ComboBox cb = c as ComboBox;
+            if (cb != null) foreach (object o in cb.Items) t += " " + o;
+            foreach (Control child in c.Controls) t += " " + TextOf(child);
+            return t;
+        }
+
+        static int WrappedHeight(string text, int width)
+        {
+            return TextRenderer.MeasureText(text, Theme.Small, new Size(width, 10000),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPadding).Height + 6;
         }
 
         public void Title(string title, string subtitle)
         {
             Label t = Ui.Lbl(Lang.T(title), "title");
-            t.Location = new Point(PadX, Y);
-            Host.Controls.Add(t);
-            Y += 38;
+            Item it = new Item();
+            it.Sticky = true;
+            it.Place = delegate(int y, int w) { Put(t, S(PadX), y); return y + S(38); };
+            Add(it, t);
             if (!string.IsNullOrEmpty(subtitle)) Note(subtitle);
         }
 
         public void Section(string text)
         {
-            Y += 14;
+            section++;
+            sectionNames[section] = Lang.T(text) + " " + text;
             Panel bar = new Panel();          // small accent tab in front of the heading, for a bit of colour
             bar.Tag = "accent";
             bar.Size = new Size(4, 16);
-            bar.Location = new Point(PadX, Y + 2);
-            Host.Controls.Add(bar);
             Label l = Ui.Lbl(Lang.T(text), "section");
-            l.Location = new Point(PadX + 12, Y);
-            Host.Controls.Add(l);
-            Y += 24;
             Panel line = new Panel();
             line.Tag = "line";
             line.Height = 1;
             line.Width = Width - PadX * 2;
-            line.Location = new Point(PadX, Y);
-            Host.Controls.Add(line);
-            Y += 12;
+            Item it = new Item();
+            it.IsHeading = true;
+            it.Place = delegate(int y, int w)
+            {
+                y += S(14);
+                Put(bar, S(PadX), y + S(2));
+                Put(l, S(PadX + 12), y);
+                y += Math.Max(S(24), l.Height + S(4));
+                line.Width = w;
+                Put(line, S(PadX), y);
+                return y + S(12);
+            };
+            Add(it, bar, l, line);
         }
 
         // Plain wrapped paragraph (page subtitles and the rare free text).
@@ -411,91 +481,210 @@ namespace RobloxMultiHub
         {
             Label l = Ui.Lbl(text, "muted");
             l.AutoSize = false;
-            l.Width = Width - PadX * 2;
-            Size sz = TextRenderer.MeasureText(text, Theme.Small, new Size(l.Width, 10000), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
-            l.Height = sz.Height + 6;
-            l.Location = new Point(PadX, Y);
-            Host.Controls.Add(l);
-            Y += l.Height + 4;
+            Item it = new Item();
+            it.Sticky = section == 0;
+            it.Place = delegate(int y, int w)
+            {
+                l.Size = new Size(w, WrappedHeight(l.Text, w));
+                Put(l, S(PadX), y);
+                return y + l.Height + S(4);
+            };
+            Add(it, l);
             return l;
         }
 
-        int PlaceRow(Control[] cs, string tip)
+        // Places controls left to right and starts a new line when the next one would not fit. A text box gives
+        // up width (or takes some) first. Returns the y below the last line.
+        int PlaceRow(Control[] cs, int[] design, InfoIcon icon, int y, int width)
+        {
+            List<Control> all = new List<Control>(cs);
+            if (icon != null) all.Add(icon);
+            int fixedWidth = 0, flexible = -1;
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (i < cs.Length && all[i] is RoundTextBox && flexible < 0) flexible = i;
+                else fixedWidth += all[i].Width;
+                if (i > 0) fixedWidth += S(10);
+            }
+            if (flexible >= 0)
+            {
+                int wanted = S(design[flexible]);
+                int low = Math.Min(wanted, S(170)), high = wanted * 3 / 2;
+                all[flexible].Width = Math.Max(low, Math.Min(high, width - fixedWidth));
+            }
+
+            int left = S(PadX), x = left;
+            List<Control> line = new List<Control>();
+            foreach (Control c in all)
+            {
+                Label label = c as Label;
+                if (label != null && label.AutoSize) label.MaximumSize = new Size(width, 0);
+                int gap = c == icon ? S(8) : S(10);
+                if (line.Count > 0 && x + c.Width > left + width)
+                {
+                    y = FlushLine(line, y) + S(6);
+                    x = left;
+                }
+                line.Add(c);
+                Put(c, x, y);
+                x += c.Width + gap;
+            }
+            return FlushLine(line, y);
+        }
+
+        // Centres the controls of one line vertically and returns the line's bottom.
+        int FlushLine(List<Control> line, int y)
         {
             int h = 0;
-            foreach (Control c in cs) h = Math.Max(h, c.Height);
-            InfoIcon icon = null;
-            if (!string.IsNullOrEmpty(tip))
+            foreach (Control c in line) h = Math.Max(h, c.Height);
+            foreach (Control c in line) c.Top = y + Host.AutoScrollPosition.Y + (h - c.Height) / 2;
+            line.Clear();
+            return y + h;
+        }
+
+        Item AddRow(Control[] cs, string tip, int after, string caption)
+        {
+            InfoIcon icon = string.IsNullOrEmpty(tip) ? null : new InfoIcon(tip);
+            Label cap = null;
+            if (icon == null && !string.IsNullOrEmpty(caption))
             {
-                icon = new InfoIcon(tip);
-                h = Math.Max(h, icon.Height);
+                cap = Ui.Lbl(Lang.T(caption), "muted");
+                cap.AutoSize = false;
+                cap.AutoEllipsis = true;
+                cap.Height = TextRenderer.MeasureText(" Agypj", Theme.Small, new Size(1000, 100),
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height + 2;
             }
-            int x = PadX;
-            foreach (Control c in cs)
+            int[] design = new int[cs.Length];
+            for (int i = 0; i < cs.Length; i++) design[i] = cs[i].Width;
+            Item it = new Item();
+            it.Text = " " + caption + " " + tip;
+            it.Place = delegate(int y, int w)
             {
-                c.Location = new Point(x, Y + (h - c.Height) / 2);
-                Host.Controls.Add(c);
-                x += c.Width + 10;
-            }
-            if (icon != null)
-            {
-                icon.Location = new Point(x - 2, Y + (h - icon.Height) / 2);
-                Host.Controls.Add(icon);
-            }
-            return h;
+                y = PlaceRow(cs, design, icon, y, w) + S(after);
+                if (cap != null)
+                {
+                    cap.Width = w;
+                    Put(cap, S(PadX + 2), y);
+                    y += cap.Height + S(9);
+                }
+                return y;
+            };
+            List<Control> own = new List<Control>(cs);
+            if (icon != null) own.Add(icon);
+            if (cap != null) own.Add(cap);
+            return Add(it, own.ToArray());
         }
 
         // Controls on one line, no description.
-        public void Row(params Control[] cs)
-        {
-            Y += PlaceRow(cs, null) + 8;
-        }
+        public void Row(params Control[] cs) { AddRow(cs, null, 8, null); }
 
         // Controls on one line with an (i) hover explanation. The label underneath is GONE: the
         // tooltip already explains the option, a second line under every control was pure clutter.
         // shortText is only shown when there is no tooltip to carry the meaning.
-        public void Opt(string shortText, string tip, params Control[] cs)
-        {
-            int h = PlaceRow(cs, tip);
-            Y += h + 12;
-            if (!string.IsNullOrEmpty(tip) || string.IsNullOrEmpty(shortText)) return;
-            Label s = Ui.Lbl(Lang.T(shortText), "muted");
-            s.AutoSize = false;
-            s.AutoEllipsis = true;
-            s.Width = Width - PadX * 2;
-            s.Height = TextRenderer.MeasureText(" Agypj", Theme.Small, new Size(1000, 100),
-                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height + 2;
-            s.Location = new Point(PadX + 2, Y);
-            Host.Controls.Add(s);
-            Y += s.Height + 9;
-        }
+        public void Opt(string shortText, string tip, params Control[] cs) { AddRow(cs, tip, 12, shortText); }
 
         // A row with an (i) but no description line.
-        public void RowTip(string tip, params Control[] cs)
-        {
-            Y += PlaceRow(cs, tip) + 8;
-        }
+        public void RowTip(string tip, params Control[] cs) { AddRow(cs, tip, 8, null); }
 
         // A short line of text with an (i) at its end.
         public void Hint(string shortText, string tip)
         {
-            Label l = Ui.Lbl(shortText, "muted");
-            l.Location = new Point(PadX + 2, Y + 2);
-            Host.Controls.Add(l);
-            int w = TextRenderer.MeasureText(shortText, Theme.Small).Width;
-            InfoIcon icon = new InfoIcon(tip);
-            icon.Location = new Point(PadX + 2 + w + 8, Y);
-            Host.Controls.Add(icon);
-            Y += 28;
+            AddRow(new Control[] { Ui.Lbl(shortText, "muted") }, tip, 8, null);
         }
 
+        // A block of its own (list, preview, status line). One that filled the design width keeps filling the pane.
         public void Add(Control c)
         {
-            c.Location = new Point(PadX, Y);
-            Host.Controls.Add(c);
-            Y += c.Height + 8;
+            bool fill = c.Width >= Width - PadX * 2 - 4;
+            Item it = new Item();
+            it.Place = delegate(int y, int w)
+            {
+                if (fill && c.Width != w) { c.Width = w; c.Invalidate(); }
+                Put(c, S(PadX), y);
+                return y + c.Height + S(8);
+            };
+            Add(it, c);
         }
 
-        public void Gap(int n) { Y += n; }
+        public void Gap(int n)
+        {
+            Item it = new Item();
+            it.Place = delegate(int y, int w) { return y + S(n); };
+            Add(it);
+        }
+
+        // Keeps the item added last visible while a search is active (the search box itself).
+        public void KeepLastVisible() { if (items.Count > 0) items[items.Count - 1].Sticky = true; }
+
+        // Shows only the rows whose text (or section name) contains every word. Returns the number of matching rows.
+        public int Filter(string text)
+        {
+            query = (text ?? "").Trim();
+            int matches = 0;
+            Dictionary<int, bool> sectionsShown = new Dictionary<int, bool>();
+            Dictionary<Item, bool> shown = new Dictionary<Item, bool>();
+            foreach (Item it in items)
+            {
+                if (it.IsHeading) continue;
+                bool hit = query.Length == 0 || it.Sticky || Matches(it);
+                shown[it] = hit;
+                if (hit && !it.Sticky) { matches++; sectionsShown[it.Section] = true; }
+            }
+            Host.SuspendLayout();
+            foreach (Item it in items)
+            {
+                bool visible = it.IsHeading ? query.Length == 0 || sectionsShown.ContainsKey(it.Section) : shown[it];
+                foreach (Control c in it.Controls) c.Visible = visible;
+                hidden[it] = !visible;
+            }
+            Host.ResumeLayout();
+            if (Host.AutoScroll) Host.AutoScrollPosition = Point.Empty;
+            Reflow(true);
+            return matches;
+        }
+
+        readonly Dictionary<Item, bool> hidden = new Dictionary<Item, bool>();
+
+        bool Matches(Item it)
+        {
+            string name;
+            sectionNames.TryGetValue(it.Section, out name);
+            string hay = it.Text + " " + name;
+            foreach (string word in query.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                if (hay.IndexOf(word, StringComparison.CurrentCultureIgnoreCase) < 0) return false;
+            return true;
+        }
+
+        // Lays the page out again for the pane's current width.
+        public void Reflow(bool force)
+        {
+            if (busy || Host.IsDisposed) return;
+            int client = Host.ClientSize.Width;
+            if (client < S(280)) return;                  // not sized yet (a page that was never shown)
+            if (!force && client == laidOutWidth && Dpi == laidOutDpi) return;
+            busy = true;
+            try
+            {
+                // a second pass when the vertical scrollbar appeared or went away and changed the width
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    client = Host.ClientSize.Width;
+                    laidOutWidth = client;
+                    laidOutDpi = Dpi;
+                    int width = Math.Max(S(260), Math.Min(S(MaxContent), client - S(PadX) * 2));
+                    Host.SuspendLayout();
+                    int y = S(16);
+                    foreach (Item it in items)
+                    {
+                        bool gone;
+                        if (hidden.TryGetValue(it, out gone) && gone) continue;
+                        y = it.Place(y, width);
+                    }
+                    Host.ResumeLayout(true);
+                    if (Host.ClientSize.Width == client) break;
+                }
+            }
+            finally { busy = false; }
+        }
     }
 }

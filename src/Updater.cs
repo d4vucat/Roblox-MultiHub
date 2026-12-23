@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,6 +21,8 @@ namespace RobloxMultiHub
         public string ExeUrl = "";          // the release's RobloxMultiHub.exe
         public string HashUrl = "";         // the release's RobloxMultiHub.exe.sha256
         public long ExeSize;
+        public string Notes = "";            // the release description, as plain text
+        public bool PreRelease;
 
         // True when the release carries both files, so "Update now" can download and check the exe.
         public bool CanSelfUpdate { get { return ExeUrl.Length > 0 && HashUrl.Length > 0; } }
@@ -28,12 +31,17 @@ namespace RobloxMultiHub
     // Update check + "Update now". The check only READS the latest release from GitHub. Nothing is downloaded or
     // replaced unless you click "Update now": then the release's RobloxMultiHub.exe is downloaded, its SHA-256 is
     // compared with the release's .sha256 file, and only a matching file replaces the running exe (the old one
-    // is kept as RobloxMultiHub.exe.old until the next start). The hash comes from the same release, so it catches a
+    // is kept as RobloxMultiHub.exe.previous, so you can go back to it). The hash comes from the same release, so it catches a
     // broken or cut-off download, not a tampered release: that would need a code signature.
     public static class Updater
     {
         public const string Repo = "d4vucat/Roblox-MultiHub";
         public const string LatestApi = "https://api.github.com/repos/" + Repo + "/releases/latest";
+        public const string ReleaseListApi = "https://api.github.com/repos/" + Repo + "/releases?per_page=40";
+        // 1.4.9-beta2 was made after 1.4.9 final and contains it. By version order the final is still "newer", so
+        // without this rule beta2 would offer to replace itself with an older program.
+        public const string ContainedRelease = "1.4.9";
+        public const string FirstBuildContainingIt = "1.4.9-beta2";
         public const string ReleasesPage = "https://github.com/" + Repo + "/releases/latest";
         public const string ExeAsset = "RobloxMultiHub.exe";
         public const string HashAsset = "RobloxMultiHub.exe.sha256";
@@ -61,15 +69,15 @@ namespace RobloxMultiHub
             try { return Application.ProductVersion; } catch (Exception) { return "0"; }
         }
 
-        public static async Task<UpdateInfo> Check()
+        public static async Task<UpdateInfo> Check(bool includePreReleases)
         {
             UpdateInfo info = new UpdateInfo();
             info.Current = CurrentVersion();
             info.Url = ReleasesPage;
             try
             {
-                string json = await Http.GetStringAsync(LatestApi);
-                info = ParseRelease(json, info.Current);
+                string json = await Http.GetStringAsync(includePreReleases ? ReleaseListApi : LatestApi);
+                info = includePreReleases ? ParseReleaseList(json, info.Current) : ParseRelease(json, info.Current);
             }
             catch (Exception ex)
             {
@@ -82,15 +90,41 @@ namespace RobloxMultiHub
         // Reads GitHub's "latest release" JSON: version, page, and the exe + hash assets.
         public static UpdateInfo ParseRelease(string json, string current)
         {
+            return FromRelease(Json.Parse(json), current);
+        }
+
+        // The releases list (pre-releases included), drafts ignored: the newest version that can be offered. A release
+        // that is not an offer (1.4.9 to beta2) must not hide one that is (a later 1.4.9 beta).
+        public static UpdateInfo ParseReleaseList(string json, string current)
+        {
+            UpdateInfo best = null;
+            foreach (object o in Json.Arr(Json.Parse(json)))
+            {
+                if (Json.Bool(o, "draft")) continue;
+                UpdateInfo u = FromRelease(o, current);
+                if (u.Latest.Length == 0 || !char.IsDigit(u.Latest[0])) continue;
+                if (best == null || (u.Available && !best.Available)
+                    || (u.Available == best.Available && IsNewer(u.Latest, best.Latest))) best = u;
+            }
+            if (best != null) return best;
+            UpdateInfo none = new UpdateInfo();
+            none.Current = current;
+            none.Url = ReleasesPage;
+            return none;
+        }
+
+        static UpdateInfo FromRelease(object o, string current)
+        {
             UpdateInfo info = new UpdateInfo();
             info.Current = current;
             info.Url = ReleasesPage;
-            object o = Json.Parse(json);
             string tag = Json.Str(o, "tag_name");
             string url = Json.Str(o, "html_url");
             info.Latest = (tag ?? "").TrimStart('v', 'V').Trim();
             if (!string.IsNullOrEmpty(url)) info.Url = url;
-            info.Available = IsNewer(info.Latest, info.Current);
+            info.Available = IsOffer(info.Latest, info.Current);
+            info.Notes = PlainNotes(Json.Str(o, "body"));
+            info.PreRelease = Json.Bool(o, "prerelease") || info.Latest.IndexOf('-') >= 0;
             foreach (object asset in Json.Arr(Json.Get(o, "assets")))
             {
                 string name = Json.Str(asset, "name");
@@ -171,6 +205,39 @@ namespace RobloxMultiHub
             if (preA.Length == 0) return true;      // final release vs. its beta
             if (preB.Length == 0) return false;     // beta vs. the final release
             return ComparePre(preA, preB) > 0;
+        }
+
+        // Should "latest" be offered to someone running "current"?
+        public static bool IsOffer(string latest, string current)
+        {
+            if (!IsNewer(latest, current)) return false;
+            bool contained = !IsNewer(latest, ContainedRelease) && !IsNewer(ContainedRelease, latest)
+                && !IsNewer(FirstBuildContainingIt, current) && IsNewer(ContainedRelease, current);
+            return !contained;
+        }
+
+        public static bool IsSkipped(UpdateInfo u, string skippedVersion)
+        {
+            return !string.IsNullOrEmpty(skippedVersion) && string.Equals(u.Latest, skippedVersion, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // GitHub's markdown, reduced to text a plain text box can show. The footer with the hashes is left out.
+        public static string PlainNotes(string markdown)
+        {
+            if (string.IsNullOrEmpty(markdown)) return "";
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            foreach (string raw in markdown.Replace("\r\n", "\n").Split('\n'))
+            {
+                string line = raw.TrimEnd();
+                if (line == "---") break;
+                line = Regex.Replace(line, @"^\s*#{1,6}\s*", "");
+                line = Regex.Replace(line, @"^(\s*)[-*]\s+", "$1\u2022 ");
+                line = Regex.Replace(line, @"\[([^\]]*)\]\([^)]*\)", "$1");
+                line = line.Replace("**", "").Replace("`", "").Replace("\\\\", "\\");
+                sb.Append(line).Append("\r\n");
+                if (sb.Length > 8000) { sb.Append("...\r\n"); break; }
+            }
+            return sb.ToString().Trim();
         }
 
         // The hash out of a "sha256sum" style file ("<64 hex>  RobloxMultiHub.exe"), lower case, or null.
@@ -295,23 +362,75 @@ namespace RobloxMultiHub
             }
         }
 
+        public static string PreviousPath(string exe) { return exe + ".previous"; }
+
         // Puts the downloaded file in place of the running exe. Windows lets a running exe be RENAMED (not
-        // overwritten), so: exe -> exe.old, then new -> exe. Returns null on success, otherwise a message;
-        // on a failure the original exe is back where it was.
+        // overwritten), so: exe -> exe.previous, then new -> exe. Returns null on success, otherwise a message;
+        // on a failure the exe and the earlier rollback copy are back where they were.
         public static string SwapIn(string currentExe, string newFile)
         {
-            string old = currentExe + ".old";
-            try { if (File.Exists(old)) File.Delete(old); }
-            catch (Exception ex) { return "Could not remove the previous backup (" + old + "): " + ex.Message; }
-            try { File.Move(currentExe, old); }
-            catch (Exception ex) { return "Could not rename the running exe (is its folder read-only?): " + ex.Message; }
+            if (!File.Exists(newFile)) return "Could not put the new exe in place: the downloaded file is missing.";
+            string previous = PreviousPath(currentExe);
+            string older = previous + ".older";
+            try
+            {
+                Discard(older);
+                if (File.Exists(previous)) File.Move(previous, older);
+            }
+            catch (Exception ex) { return "Could not move the earlier rollback copy (" + previous + "): " + ex.Message; }
+            try { File.Move(currentExe, previous); }
+            catch (Exception ex)
+            {
+                TryMove(older, previous);
+                return "Could not rename the running exe (is its folder read-only?): " + ex.Message;
+            }
             try { File.Move(newFile, currentExe); }
             catch (Exception ex)
             {
-                try { File.Move(old, currentExe); } catch (Exception) { }
+                TryMove(previous, currentExe);
+                TryMove(older, previous);
                 return "Could not put the new exe in place: " + ex.Message;
             }
+            Discard(older);
             return null;
+        }
+
+        // The version of the kept exe, or null when there is nothing to go back to.
+        public static string PreviousVersion(string exe)
+        {
+            try
+            {
+                string previous = PreviousPath(exe);
+                if (!File.Exists(previous) || !LooksLikeExe(previous)) return null;
+                string v = FileVersionInfo.GetVersionInfo(previous).ProductVersion;
+                return string.IsNullOrEmpty(v) ? "unknown" : v.Trim();
+            }
+            catch (Exception ex) { Log.Error("PreviousVersion", ex); return null; }
+        }
+
+        // Exchanges the running exe and the kept one, so going back can itself be undone.
+        public static string RollBack(string exe)
+        {
+            string previous = PreviousPath(exe);
+            if (!File.Exists(previous)) return "There is no previous version next to the exe.";
+            if (!LooksLikeExe(previous)) return previous + " is not a Windows program, so it was not used.";
+            string hold = exe + ".rollback";
+            try { Discard(hold); File.Move(exe, hold); }
+            catch (Exception ex) { return "Could not rename the running exe (is its folder read-only?): " + ex.Message; }
+            try { File.Move(previous, exe); }
+            catch (Exception ex)
+            {
+                TryMove(hold, exe);
+                return "Could not put the previous version in place: " + ex.Message;
+            }
+            TryMove(hold, previous);
+            return null;
+        }
+
+        static void TryMove(string from, string to)
+        {
+            try { if (File.Exists(from) && !File.Exists(to)) File.Move(from, to); }
+            catch (Exception ex) { Log.Error("Updater move", ex); }
         }
 
         public static string StartNew(string exe) { return StartNew(exe, ""); }
@@ -343,11 +462,18 @@ namespace RobloxMultiHub
 
         public static void CleanupAfterUpdate() { CleanupAfterUpdate(Application.ExecutablePath); }
 
-        // Removes the leftovers of an update: the renamed old exe and a downloaded file that was never used.
+        // Tidies up after an update. An update done by 1.4.9 or older left the replaced exe as .old: that one
+        // becomes the rollback copy. A downloaded file that was never used is deleted.
         public static void CleanupAfterUpdate(string exe)
         {
-            Discard(exe + ".old");
             Discard(exe + ".new");
+            string previous = PreviousPath(exe);
+            if (File.Exists(exe + ".old"))
+            {
+                Discard(previous);
+                TryMove(exe + ".old", previous);
+            }
+            TryMove(exe + ".rollback", previous);
         }
     }
 }

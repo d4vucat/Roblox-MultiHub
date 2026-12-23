@@ -24,6 +24,7 @@ namespace RobloxMultiHub
         RoundTextBox tbLauncherUrl;
         CheckBox chkPresence, chkRelaunch, chkWatcherPresence, chkStartup, chkAntiAfk, chkCheckLogins;
         CheckBox chkCheckUpdates;
+        RoundTextBox tbSettingsSearch;
         CheckBox chkCrashBreaker;
         CheckBox chkAnimations;
         NumericUpDown numCrashMax;
@@ -50,6 +51,23 @@ namespace RobloxMultiHub
             Panel page = NewPage("Settings");
             PageBuilder p = new PageBuilder(page, PageW);
             p.Title("Settings", "Changes are saved immediately.");
+            tbSettingsSearch = Ui.Txt(240, "");
+            Label hits = Ui.Lbl("", "muted");
+            p.Row(Ui.Fld("Search settings", 110), tbSettingsSearch, hits);
+            p.KeepLastVisible();
+            tbSettingsSearch.Tip("Type to show only matching options (Ctrl+F). Esc clears.");
+            tbSettingsSearch.TextChanged += delegate
+            {
+                int n = p.Filter(tbSettingsSearch.Text);
+                hits.Text = tbSettingsSearch.Text.Trim().Length == 0 ? "" : n == 0 ? "No setting matches." : n + (n == 1 ? " match" : " matches");
+                p.Reflow(true);
+            };
+            tbSettingsSearch.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode != Keys.Escape) return;
+                tbSettingsSearch.Text = "";
+                e.SuppressKeyPress = true;
+            };
 
             p.Section("Interface");
             chkAnimations = Ui.Chk("Smooth animations (pages, lists, buttons)", S.Animations, null);
@@ -326,14 +344,9 @@ namespace RobloxMultiHub
                 "Useful with multi-instance: if this app starts before Roblox does, it always wins the lock. Adds a normal Windows startup entry that you can remove here again.",
                 chkStartup);
 
-            p.Section("Updates");
-            chkCheckUpdates = Ui.Chk("Check for a new version when MultiHub starts", S.CheckUpdates, null);
-            p.Opt("Tells you about updates; downloads only if you say Yes.",
-                "When the app starts it asks GitHub once what the latest released version is. If that is newer than the version you have, you get a question: Yes = Update now, No = open the download page, Cancel = not now. Checking only reads a version number. Nothing is downloaded or replaced unless you answer Yes: then MultiHub downloads RobloxMultiHub.exe from the release, compares its SHA-256 with the release's .sha256 file, swaps the exe and restarts (the old exe is kept as RobloxMultiHub.exe.old until the next start). Restarting closes every Roblox window. The hash only catches a broken download, not a tampered release. Turn the check off to never look.",
-                chkCheckUpdates);
-            p.Opt("Check right now.",
-                "Asks GitHub for the latest version immediately and tells you whether you are up to date.",
-                Ui.Btn("Check for updates now", 200, delegate { CheckUpdatesNow(); }, ""));
+            BuildTraySettings(p);
+            BuildUpdateSettings(p, S);
+            BuildTransferSettings(p);
 
             p.Section("Advanced");
             tbLauncherUrl = Ui.Txt(290, S.PlaceLauncherUrl);
@@ -692,135 +705,6 @@ namespace RobloxMultiHub
             catch (Exception ex) { AddLog("Could not open the " + what + ": " + ex.Message); }
         }
 
-        bool updating;
-
-        // Quiet check at startup: only says something when a newer version exists.
-        async void CheckUpdatesOnStartup()
-        {
-            try
-            {
-                UpdateInfo u = await Updater.Check();
-                if (IsDisposed || !u.Available) return;
-                OfferUpdate(u);
-            }
-            catch (Exception ex) { Log.Error("CheckUpdatesOnStartup", ex); }
-        }
-
-        // Manual check from the button: always tells you the result.
-        async void CheckUpdatesNow()
-        {
-            AddLog("Checking GitHub for a new version...");
-            UpdateInfo u = await Updater.Check();
-            if (IsDisposed) return;
-            if (!string.IsNullOrEmpty(u.Error))
-            {
-                MessageBox.Show(this, "Could not check for updates right now:\r\n" + u.Error, "Check for updates", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            if (u.Available) OfferUpdate(u);
-            else
-            {
-                AddLog("You are up to date (v" + u.Current + ").");
-                MessageBox.Show(this, "You already have the latest version (v" + u.Current + ").", "Check for updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-        }
-
-        // The "new version" question. Nothing is downloaded unless you answer Yes.
-        void OfferUpdate(UpdateInfo u)
-        {
-            if (updating) return;
-            AddLog("Update available: v" + u.Latest + " (you have v" + u.Current + ").");
-            string head = "A newer version is available:\r\n\r\n    v" + u.Latest + "   (you have v" + u.Current + ")\r\n\r\n";
-            if (!u.CanSelfUpdate)
-            {
-                if (MessageBox.Show(this, head + "Open the download page now?", "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                    OpenLink(u.Url, "download page");
-                return;
-            }
-            int running = Launcher.RobloxPids().Count;
-            DialogResult r = MessageBox.Show(this,
-                head +
-                "YES  -  Update now: download RobloxMultiHub.exe from GitHub, check its SHA-256 against the release, then restart MultiHub. " +
-                "Restarting closes every Roblox window" + (running > 0 ? " (" + running + " running now)" : "") + ", and if your accounts file has a password you will be asked for it again.\r\n\r\n" +
-                "NO  -  open the download page instead\r\n" +
-                "CANCEL  -  not now",
-                "Update available", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
-            if (r == DialogResult.Yes) UpdateNow(u);
-            else if (r == DialogResult.No) OpenLink(u.Url, "download page");
-        }
-
-        // Download -> verify -> swap the exe -> start the new copy -> close this one, with a progress window.
-        async void UpdateNow(UpdateInfo u)
-        {
-            if (updating) return;
-            updating = true;
-            UpdateProgress pw = null;
-            try
-            {
-                string exe = Application.ExecutablePath;
-                string newFile = exe + ".new";
-                pw = new UpdateProgress(u.Latest);
-                pw.Show(this);
-                Enabled = false;
-                AddLog("Downloading v" + u.Latest + " from GitHub...");
-                UpdateProgress w = pw;
-                string err = await Updater.DownloadVerified(u, newFile,
-                    delegate(string stage) { w.SetStep(stage); },
-                    delegate(long done, long total) { w.SetProgress(done, total); },
-                    pw.Cts.Token);
-                if (IsDisposed) return;
-                if (err == Updater.Cancelled)
-                {
-                    AddLog("Update cancelled. Nothing was changed.");
-                    return;
-                }
-                if (err == null)
-                {
-                    pw.LockCancel();
-                    pw.SetStep("Installing the new version...");
-                    pw.SetDetail("Download verified: its SHA-256 matches the release.");
-                    AddLog("Download verified (its SHA-256 matches the release). Installing...");
-                    err = Updater.SwapIn(exe, newFile);
-                    if (err != null) Updater.Discard(newFile);
-                }
-                if (err != null)
-                {
-                    AddLog("Update failed: " + err);
-                    pw.Close();
-                    Enabled = true;
-                    MessageBox.Show(this, "The update was not installed:\r\n\r\n" + err + "\r\n\r\nNothing was changed. You can download the new version by hand from the releases page.",
-                        "Update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-                pw.SetStep("Restarting MultiHub...");
-                pw.SetDetail("Roblox windows are closed and the new version opens in a moment.");
-                AddLog("Restarting MultiHub...");
-                err = Updater.StartNew(exe, Store.DataMode == "--datadir" ? "--datadir \"" + Store.Dir + "\"" : "");
-                if (err != null)
-                {
-                    AddLog("The new version is installed but could not be started: " + err);
-                    pw.Close();
-                    Enabled = true;
-                    MessageBox.Show(this, "The new version is installed, but MultiHub could not start it automatically:\r\n\r\n" + err + "\r\n\r\nClose MultiHub and open it again.",
-                        "Update", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                Close();
-            }
-            catch (Exception ex)
-            {
-                AddLog("Update failed: " + ex.Message);
-                Log.Error("UpdateNow", ex);
-                if (pw != null) pw.Close();
-            }
-            finally
-            {
-                updating = false;
-                if (!IsDisposed) Enabled = true;
-                if (pw != null) pw.Dispose();
-            }
-        }
-
         // ---- portable mode (Settings) ----
         void MakePortable()
         {
@@ -865,19 +749,6 @@ namespace RobloxMultiHub
             }
             AddLog("Portable mode is off. Restarting...");
             RestartApp();
-        }
-
-        // Starts a new copy of this exe (it waits for this one to finish closing) and closes this one.
-        void RestartApp()
-        {
-            string err = Updater.StartNew(Application.ExecutablePath, "");
-            if (err != null)
-            {
-                AddLog("Could not restart: " + err);
-                MessageBox.Show(this, "The setting was changed, but MultiHub could not restart itself:\r\n\r\n" + err + "\r\n\r\nClose MultiHub and open it again.", "Restart", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            Close();
         }
     }
 }

@@ -123,6 +123,24 @@ namespace RobloxMultiHub
             p.Opt("Rename windows to the account name.",
                 "Changes the title of windows started by this app to 'Roblox - AccountName', so you can tell them apart in the taskbar. OFF by default.",
                 chkTitles);
+            RoundTextBox tbTitle = Ui.Txt(220, Store.Prefs.TitleTemplate);
+            Label titleSample = Ui.Lbl("", "muted");
+            Action sample = delegate
+            {
+                Account first = Store.Accounts.FirstOrDefault();
+                if (first == null) { first = new Account(); first.Username = "Player1"; }
+                titleSample.Text = "Example: " + WindowTitles.Format(tbTitle.Text, first, 1);
+            };
+            tbTitle.TextChanged += delegate
+            {
+                Store.Prefs.TitleTemplate = tbTitle.Text.Trim().Length == 0 ? WindowTitles.DefaultTemplate : tbTitle.Text;
+                Store.SavePrefs();
+                sample();
+            };
+            p.Opt("", "The title every renamed window gets. Placeholders: " + WindowTitles.Placeholders
+                + ". An account can have its own pattern (Edit account > Window title).", Ui.Fld("Title pattern", 90), tbTitle);
+            p.Row(titleSample);
+            sample();
 
             // ---- automation ----
             p.Section("Automation");
@@ -649,9 +667,7 @@ namespace RobloxMultiHub
                         rects = WindowLayout.ComputeRects(tile.Count, area, L, L.MinW, L.MinH, out overlap);
                     }
                     foreach (WinRow r in pinned) WindowLayout.Place(r.Info, r.Pin.Value, L, false);
-                    if (L.LabelTitles)
-                        foreach (WinRow r in winRows)
-                            if (r.Info.HasWindow && !string.IsNullOrEmpty(r.Info.Account)) WindowLayout.SetTitle(r.Info.Hwnd, "Roblox - " + r.Info.Account);
+                    ApplyWindowTitles();
                 }
                 lastSet = new HashSet<IntPtr>(winRows.Where(r => r.Info.HasWindow).Select(r => r.Info.Hwnd));
                 if (overlap)
