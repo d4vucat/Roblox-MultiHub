@@ -22,6 +22,7 @@ This repository is a fork of [Roblox-MultiHub/Roblox-MultiHub](https://github.co
 
 ## What's new in this fork
 
+- **1.4.9-beta3:** a login check before scheduled launches, repeating and multi-step jobs with optional Windows tasks, a History page, and signed updates (see below). See the [changelog](CHANGELOG.md).
 - **1.4.9-beta2:** a schedule, a tray icon, reflowing pages, Settings search, per-account window titles, settings export / import, release notes with *Skip this version*, an opt-in pre-release channel and *Go back to the previous version*. See the [changelog](CHANGELOG.md).
 - **Custom Roblox location.** *Settings → Launching → Roblox location* lets you point the app at a Roblox install that is not in the usual place (custom or portable installs, another drive, a bootstrapper's own folder). Leave it empty to keep the automatic detection. See [Using a custom Roblox install](#using-a-custom-roblox-install).
 - **Portable mode.** A `portable.txt` next to the exe (or `--datadir "<folder>"`) keeps accounts and settings beside the program. See [Portable mode](#portable-mode).
@@ -284,3 +285,12 @@ Roblox MultiHub was created by the [Roblox-MultiHub project](https://github.com/
 Not affiliated with Roblox Corporation, Roblox Account Manager or OpenMultiBoxing.
 
 Released under the **GNU GPL-3.0** license. See [LICENSE](LICENSE).
+
+## Signing releases
+
+The `.sha256` next to a release only catches a broken download: whoever can edit the release can change both files. A signature fixes that, because the private key is only on your PC.
+
+1. Once: run `tools\make-update-key.bat`. It asks for a password, stores the private key in `%USERPROFILE%\.roblox-multihub\` and writes the public key into `src\UpdateKey.cs`. Commit that file and keep a copy of the private key offline.
+2. For every release after that: push as usual, wait for CI to publish it, then run `tools\sign-release.bat`. It builds the exe from your checkout, signs it and uploads exe, `.sha256` and `.sig` (with the `gh` tool; without it, it tells you which three files to upload).
+
+Builds that carry the key refuse to install an unsigned release, so between publishing and signing they point to the download page instead.

@@ -393,5 +393,7 @@ namespace RobloxMultiHub
         public LaunchSpec Spec;
         public bool UserClosed;
         public int Strikes;
+        public bool LeftGame;               // presence says it is no longer in a game
+        public bool Relaunched;             // started by the watcher or a scheduled restart
     }
 }

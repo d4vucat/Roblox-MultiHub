@@ -250,12 +250,19 @@ namespace RobloxMultiHub
             }
         }
 
-        static Color Lerp(Color a, Color b, float t)
+        // One easing step from a toward b. Every channel that differs moves by at least 1: with plain truncation a
+        // channel within 3 of its target stayed there, the button never counted as settled, and the shared
+        // animation loop kept repainting it for as long as it was visible.
+        public static Color Lerp(Color a, Color b, float t)
         {
-            return Color.FromArgb(
-                (int)(a.R + (b.R - a.R) * t),
-                (int)(a.G + (b.G - a.G) * t),
-                (int)(a.B + (b.B - a.B) * t));
+            return Color.FromArgb(Toward(a.R, b.R, t), Toward(a.G, b.G, t), Toward(a.B, b.B, t));
+        }
+
+        static int Toward(int from, int to, float t)
+        {
+            int step = (int)((to - from) * t);
+            if (step == 0) step = Math.Sign(to - from);
+            return from + step;
         }
 
         static Color Fade(Color c, float o)

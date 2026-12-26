@@ -21,11 +21,14 @@ namespace RobloxMultiHub
         public string ExeUrl = "";          // the release's RobloxMultiHub.exe
         public string HashUrl = "";         // the release's RobloxMultiHub.exe.sha256
         public long ExeSize;
+        public string SigUrl = "";           // the release's RobloxMultiHub.exe.sig
         public string Notes = "";            // the release description, as plain text
         public bool PreRelease;
 
         // True when the release carries both files, so "Update now" can download and check the exe.
-        public bool CanSelfUpdate { get { return ExeUrl.Length > 0 && HashUrl.Length > 0; } }
+        public bool CanSelfUpdate { get { return ExeUrl.Length > 0 && HashUrl.Length > 0 && !MissingSignature; } }
+        // this build only installs signed releases, and this one has no signature
+        public bool MissingSignature { get { return Updater.PublicKey.Length > 0 && SigUrl.Length == 0; } }
     }
 
     // Update check + "Update now". The check only READS the latest release from GitHub. Nothing is downloaded or
@@ -45,6 +48,9 @@ namespace RobloxMultiHub
         public const string ReleasesPage = "https://github.com/" + Repo + "/releases/latest";
         public const string ExeAsset = "RobloxMultiHub.exe";
         public const string HashAsset = "RobloxMultiHub.exe.sha256";
+
+        public const string SigAsset = "RobloxMultiHub.exe.sig";
+        public static string PublicKey = UpdateKey.PublicKey;     // a field so tests can use their own
 
         // Downloads are only accepted from this release area (a field so tests can point it at a local server).
         public static string AllowedDownloadPrefix = "https://github.com/" + Repo + "/releases/download/";
@@ -136,6 +142,7 @@ namespace RobloxMultiHub
                     if (long.TryParse(Json.Str(asset, "size"), out size)) info.ExeSize = size;
                 }
                 else if (name == HashAsset) info.HashUrl = dl;
+                else if (name == SigAsset) info.SigUrl = dl;
             }
             return info;
         }
@@ -286,6 +293,7 @@ namespace RobloxMultiHub
         // A failed or cancelled download leaves nothing behind.
         public static async Task<string> DownloadVerified(UpdateInfo u, string newFile, Action<string> stage, Action<long, long> progress, CancellationToken ct)
         {
+            if (u != null && u.MissingSignature) return "This release is not signed, so it is not installed from here.";
             if (u == null || !u.CanSelfUpdate) return "This release does not have an exe and a .sha256 file to download.";
             if (!u.ExeUrl.StartsWith(AllowedDownloadPrefix, StringComparison.OrdinalIgnoreCase)
                 || !u.HashUrl.StartsWith(AllowedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
@@ -342,6 +350,20 @@ namespace RobloxMultiHub
                         return "The downloaded file has the wrong size (" + done + " bytes, the release says " + u.ExeSize + ").";
                     if (done < 50 * 1024 || !LooksLikeExe(newFile))
                         return "The downloaded file is not a Windows program.";
+                    if (PublicKey.Length > 0)
+                    {
+                        if (stage != null) stage("Checking the signature...");
+                        if (!u.SigUrl.StartsWith(AllowedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
+                            return "The signature address is not on the " + Repo + " releases page, so it was not used.";
+                        string signature;
+                        using (HttpResponseMessage sr = await http.GetAsync(u.SigUrl, ct))
+                        {
+                            sr.EnsureSuccessStatusCode();
+                            signature = await sr.Content.ReadAsStringAsync();
+                        }
+                        if (!UpdateSignature.Verify(PublicKey, u.Latest, actual, signature))
+                            return "The signature does not match: this file was not signed for version " + u.Latest + " with the project's key.";
+                    }
                     good = true;
                     return null;
                 }

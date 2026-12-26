@@ -58,6 +58,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Error "The tests did not compile"; exit 1 }
           & tests\bin\RunTests.exe
           if ($LASTEXITCODE -ne 0) { Write-Error "$LASTEXITCODE test(s) failed"; exit 1 }
+          # the signing tool only runs on the owner's PC, but it has to keep compiling
+          & $csc /nologo /target:exe /warn:0 /main:RobloxMultiHub.Tools.SignTool /out:tests\bin\SignTool.exe @refs /recurse:src\*.cs tools\SignTool.cs
+          if ($LASTEXITCODE -ne 0) { Write-Error "The signing tool did not compile"; exit 1 }
+
+      - name: Screen test (every page at the smallest window size)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $csc = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (-not (Test-Path $csc)) { $csc = "$env:windir\Microsoft.NET\Framework\v4.0.30319\csc.exe" }
+          & $csc /nologo /target:exe /out:tests\bin\UiShots.exe /win32manifest:app.manifest /r:tests\bin\RobloxMultiHubApp.dll /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll tests\ui\UiShots.cs
+          if ($LASTEXITCODE -ne 0) { Write-Error "The screen test did not compile"; exit 1 }
+          & tests\bin\UiShots.exe ui-screenshots
+          if ($LASTEXITCODE -ne 0) { Write-Error "$LASTEXITCODE screen problem(s)"; exit 1 }
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: ui-screenshots
+          if-no-files-found: ignore
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

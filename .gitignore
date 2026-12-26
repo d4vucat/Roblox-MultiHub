@@ -21,3 +21,7 @@ Backups/
 *.user
 Thumbs.db
 desktop.ini
+
+# signed release output; keys never belong here
+dist/
+*.key

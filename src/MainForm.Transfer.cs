@@ -105,6 +105,7 @@ namespace RobloxMultiHub
             if (!Store.Settings.MultiInstance) MultiInstance.Stop();
             if (!Store.Settings.DiscordRpc) DiscordRpc.Stop();
             DiscordBot.Apply();
+            SyncWindowsTasks();
         }
 
         // Roblox sets its own title again when it joins a game, so this runs on the timer.

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace RobloxMultiHub
@@ -189,6 +190,8 @@ namespace RobloxMultiHub
             int running = Launcher.RobloxPids().Count;
             string text = "Switch from " + current + " to " + previous + " and restart MultiHub?\r\n\r\n"
                 + "Restarting closes every Roblox window" + (running > 0 ? " (" + running + " running now)" : "") + ". Accounts and settings are kept.";
+            if (Updater.IsNewer("1.4.9-beta3", previous) && Store.Prefs.Schedules.Any(x => x.EveryMinutes > 0 || x.Steps.Count > 0))
+                text += "\r\n\r\n" + previous + " does not know repeating or multi-step jobs: they will not run there, and saving in it loses their steps.";
             if (Updater.IsNewer("1.4.9-beta2", previous))
                 text += "\r\n\r\n" + previous + " does not have schedules, the tray icon or window title patterns, and has no button to come back: to return, download " + current + " from the releases page.";
             if (Store.DataMode == "portable.txt" && Updater.IsNewer("1.4.9-beta1", previous))

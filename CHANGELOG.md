@@ -2,6 +2,22 @@
 
 All notable changes to Roblox MultiHub. Newest first. Versions link to their release.
 
+## [v1.4.9-beta3](https://github.com/d4vucat/Roblox-MultiHub/releases/tag/v1.4.9-beta3)
+
+- **Login check before scheduled launches** (5 minutes ahead by default). Dead logins are reported in the log, the tray, the job list and Discord.
+
+- **Scheduler:** repeat every N hours, several steps per job (stop, wait, run a preset), restart open windows, and an optional Windows Task Scheduler entry that opens MultiHub for a job (and can wake the PC).
+
+- **History page:** uptime, unplanned ends, restarts and peak RAM per account, two charts and CSV export.
+
+- **Signed updates.** After `tools\make-update-key.bat` has been run once, the app only installs a release signed with that key. Until then updates are checked by hash, as before.
+
+- **Fixed:** after a page switch or hover, button animations never finished and kept using CPU while the window was idle.
+
+- **Fixed:** on Windows a long check box could run past the edge of a narrow page. Long texts now wrap, and wide drop-downs shrink to fit.
+
+- **CI screen test:** every page is opened at the smallest window size; clipped controls, overlapping menu buttons and logged errors fail the build.
+
 ## [v1.4.9-beta2](https://github.com/d4vucat/Roblox-MultiHub/releases/tag/v1.4.9-beta2)
 
 - **Pre-release.** It is offered in the app only to people who turned on **Also offer pre-releases**.

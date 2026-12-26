@@ -9,11 +9,13 @@ namespace RobloxMultiHub.Tests
         {
             try
             {
+                Updater.PublicKey = "";        // the tests publish unsigned releases; Beta3Tests uses a key of its own
                 ResolveTests.Run();
                 ScanTests.Run();
                 UpdaterTests.Run();
                 PortableTests.Run();
                 FeatureTests.Run();
+                Beta3Tests.Run();
             }
             catch (Exception ex)
             {

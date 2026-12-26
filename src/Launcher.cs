@@ -199,6 +199,7 @@ namespace RobloxMultiHub
                     p.Dispose();
                 }
             }
+            foreach (Instance i in Instances) i.UserClosed = true;       // closed on purpose, not a crash
             Instances.Clear();
             return n;
         }
@@ -1367,7 +1368,7 @@ namespace RobloxMultiHub
                 if (already)
                 {
                     Instance exi = FindInstance(pid);
-                    if (exi != null) { exi.UserClosed = false; exi.Spec = spec.Copy(); exi.Account = a; }
+                    if (exi != null) { exi.UserClosed = false; exi.Spec = spec.Copy(); exi.Account = a; exi.LeftGame = false; }
                     ApplyPriority(pid, false);
                     log(who + "re-used its running window (PID " + pid + ").");
                     if (guard != null) { guard.Dispose(); ApplyFpsCap(log); }
@@ -1444,6 +1445,7 @@ namespace RobloxMultiHub
                     if (i.Strikes >= 2)
                     {
                         log("Watcher: " + AppState.Name(i.Account) + " is not in a game anymore - closing and relaunching.");
+                        i.LeftGame = true;
                         KillPid(i.Pid);
                         dead.Add(i);
                     }
@@ -1463,6 +1465,8 @@ namespace RobloxMultiHub
                 }
                 log("Watcher: relaunching " + AppState.Name(d.Account) + "...");
                 await LaunchAsync(d.Account, d.Spec, log);
+                Instance fresh = Instances.LastOrDefault(x => x.Account == d.Account);
+                if (fresh != null) fresh.Relaunched = true;
                 bool gaveUp = BreakerRecord(d.Account);
                 if (Store.Settings.WebhookRelaunch)
                     Webhook.Send("Client relaunched", AppState.Name(d.Account) + " was brought back by the watcher.", Webhook.Yellow);

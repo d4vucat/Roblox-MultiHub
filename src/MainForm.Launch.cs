@@ -100,7 +100,7 @@ namespace RobloxMultiHub
             p.Section("Go");
             btnLaunch = Ui.Btn("Launch selected", 150, delegate { LaunchSelected(); }, "primary");
             btnLaunchAll = Ui.Btn("Launch all listed", 150, delegate { LaunchAllListed(); }, "");
-            btnStop = Ui.Btn("Stop", 80, delegate { StopLaunch(); }, "danger");
+            btnStop = Ui.Btn("Stop", 80, delegate { CancelJobs(); StopLaunch(); }, "danger");
             btnStop.Enabled = false;
             p.Opt("Starts the accounts one after another.",
                 "'Launch selected' starts the accounts you clicked, 'Launch all listed' starts every account that is visible in the list (respects search and group filter), 'Stop' cancels a running sequence after the current account.\n\nTurn multi-instance on first (top right). Windows are NOT moved unless you use the Layout page - auto-capture is off by default.",
@@ -477,7 +477,13 @@ namespace RobloxMultiHub
         // Closes every Roblox window that THIS app started (windows you opened yourself are left alone).
         void StopAll()
         {
+            CancelJobs();
             StopLaunch();
+            CloseStartedWindows();
+        }
+
+        void CloseStartedWindows()
+        {
             int n = 0;
             foreach (Instance i in Launcher.Instances.ToList())
             {

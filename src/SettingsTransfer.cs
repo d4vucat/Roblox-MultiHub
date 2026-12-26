@@ -90,9 +90,17 @@ namespace RobloxMultiHub
                 IDictionary<string, object> theirPrefs = Json.Obj(Json.Get(root, "prefs"));
                 if (theirPrefs != null)
                     foreach (KeyValuePair<string, object> kv in theirPrefs)
-                        if (prefs.ContainsKey(kv.Key) && kv.Key != "SkippedVersion" && kv.Key != "TrayHintShown") prefs[kv.Key] = kv.Value;
+                        if (prefs.ContainsKey(kv.Key) && kv.Key != "SkippedVersion" && kv.Key != "TrayHintShown" && kv.Key != "TaskIds") prefs[kv.Key] = kv.Value;
                 r.Prefs = Json.From<Prefs>(Json.To(prefs));
                 r.Prefs.Normalize();
+                if (theirPrefs != null && theirPrefs.ContainsKey("Schedules"))
+                    foreach (ScheduleItem job in r.Prefs.Schedules)
+                        if (job.StartIfClosed || job.WakePc)
+                        {
+                            job.StartIfClosed = job.WakePc = false;
+                            if (r.Notes.Count == 0 || !r.Notes[r.Notes.Count - 1].StartsWith("Imported jobs"))
+                                r.Notes.Add("Imported jobs do not create Windows tasks. Tick 'Start MultiHub for this job' again if you want that.");
+                        }
             }
             catch (Exception ex) { r.Error = "The file could not be read: " + ex.Message; }
             return r;

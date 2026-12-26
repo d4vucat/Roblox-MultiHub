@@ -12,6 +12,9 @@ Remove-Item (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Roblo
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Roblox MultiHub.lnk') -Force
 # startup entry (if "Start with Windows" was on)
 Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'RobloxMultiHub' -ErrorAction SilentlyContinue
+# scheduled-job entries in Windows Task Scheduler
+Get-ScheduledTask -TaskPath '\RobloxMultiHub\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
+
 # add/remove-programs entry
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\RobloxMultiHub' -Recurse -Force
 

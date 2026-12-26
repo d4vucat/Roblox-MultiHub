@@ -517,8 +517,7 @@ namespace RobloxMultiHub
             List<Control> line = new List<Control>();
             foreach (Control c in all)
             {
-                Label label = c as Label;
-                if (label != null && label.AutoSize) label.MaximumSize = new Size(width, 0);
+                Fit(c, width);
                 int gap = c == icon ? S(8) : S(10);
                 if (line.Count > 0 && x + c.Width > left + width)
                 {
@@ -530,6 +529,46 @@ namespace RobloxMultiHub
                 x += c.Width + gap;
             }
             return FlushLine(line, y);
+        }
+
+        // the size a control had before it was first narrowed, to give it back when the pane widens
+        readonly Dictionary<Control, Size> fullSize = new Dictionary<Control, Size>();
+
+        // Nothing may be wider than the page: long texts wrap, wide drop-downs and buttons narrow.
+        void Fit(Control c, int width)
+        {
+            if (c is CheckBox || c is RadioButton)
+            {
+                ButtonBase toggle = (ButtonBase)c;
+                Size natural = toggle.GetPreferredSize(Size.Empty);
+                toggle.AutoSize = false;
+                if (natural.Width > width)
+                {
+                    int text = TextRenderer.MeasureText(toggle.Text, toggle.Font, new Size(width - S(24), 10000), TextFormatFlags.WordBreak).Height;
+                    toggle.Size = new Size(width, Math.Max(natural.Height, text + S(6)));
+                }
+                else
+                {
+                    toggle.Size = natural;
+                    toggle.AutoSize = true;
+                }
+                return;
+            }
+            Label label = c as Label;
+            if (label != null && label.AutoSize) { label.MaximumSize = new Size(width, 0); return; }
+
+            Size full;
+            if (!fullSize.TryGetValue(c, out full))
+            {
+                if (c.Width <= width) return;
+                fullSize[c] = full = c.Size;
+            }
+            if (full.Width <= width) c.Size = full;
+            else
+            {
+                c.Width = width;
+                if (label != null) c.Height = Math.Max(full.Height, WrappedHeight(label.Text, width));
+            }
         }
 
         // Centres the controls of one line vertically and returns the line's bottom.
@@ -600,6 +639,7 @@ namespace RobloxMultiHub
             it.Place = delegate(int y, int w)
             {
                 if (fill && c.Width != w) { c.Width = w; c.Invalidate(); }
+                else if (!fill) Fit(c, w);
                 Put(c, S(PadX), y);
                 return y + c.Height + S(8);
             };

@@ -124,6 +124,8 @@ namespace RobloxMultiHub
                 monCards.Clear();
                 winRows.Clear();
                 cbJobTarget = null;
+                lvSteps = null;
+                lvStats = null;
                 lvJobs = null;
                 btnRollBack = null;
             }
@@ -138,6 +140,7 @@ namespace RobloxMultiHub
             BuildMonitorPage();
             BuildPresetsPage();
             BuildSchedulePage();
+            BuildHistoryPage();
             BuildPerfPage();
             BuildSettingsPage();
             BuildHelpPage();
@@ -456,6 +459,7 @@ namespace RobloxMultiHub
             top.Controls.Add(NavBtn("Servers", Lang.T("\U0001F310  Servers"), false, null));
             top.Controls.Add(NavBtn("Layout", Lang.T("\u25A6  Layout"), false, null));
             top.Controls.Add(NavBtn("Monitor", Lang.T("\U0001F4CA  Monitor"), false, null));
+            top.Controls.Add(NavBtn("History", Lang.T("\U0001F4C8  History"), false, "Uptime, restarts and memory per account."));
             top.Controls.Add(NavBtn("Presets", Lang.T("\U0001F4BE  Presets"), false, null));
             top.Controls.Add(NavBtn("Schedule", Lang.T("\u23F0  Schedule"), false, "Run presets or accounts at set times."));
             top.Controls.Add(NavBtn("Perf", Lang.T("⚡  Perf"), false, null));
@@ -481,7 +485,7 @@ namespace RobloxMultiHub
         {
             RoundButton b = Ui.Btn(label, 178, null, "nav");
             b.Width = 178;
-            b.Height = 36;                  // nine main pages have to fit the smallest window height
+            b.Height = 34;                  // ten main pages have to fit the smallest window height
             b.LeftAlign = true;
             b.Margin = new Padding(0, 2, 0, 2);
             b.Click += delegate { if (macro) OpenMacro(); else ShowPage(key); };
@@ -675,14 +679,15 @@ namespace RobloxMultiHub
                 }
                 int below = (int)(96 * dpi) + ((cards3.Count - 1) / cols + 1) * (cardH + gap) + gap;
                 add.Location = new Point((int)(20 * dpi) + o.X, below + o.Y);
-                goLaunch.Location = new Point(add.Right + gap, add.Top);
+                bool beside = add.Width + gap + goLaunch.Width <= width;
+                goLaunch.Location = beside ? new Point(add.Right + gap, add.Top) : new Point(add.Left, add.Bottom + gap);
             };
             page.ClientSizeChanged += arrange;
             page.VisibleChanged += arrange;
             arrange(page, EventArgs.Empty);
         }
 
-        static readonly string[] PageOrder = new string[] { "Home", "Launch", "Servers", "Layout", "Monitor", "Presets", "Schedule", "Perf", "Beta", "Settings", "Help" };
+        static readonly string[] PageOrder = new string[] { "Home", "Launch", "Servers", "Layout", "Monitor", "History", "Presets", "Schedule", "Perf", "Beta", "Settings", "Help" };
 
         void ShowPage(string key)
         {
@@ -701,6 +706,7 @@ namespace RobloxMultiHub
             if (key == "Monitor") RefreshMonitor();
             if (key == "Presets") RefreshPresetList();
             if (key == "Schedule") { FillJobTargets(); RefreshScheduleList(); }
+            if (key == "History") RefreshHistory();
             if (key == "Settings") RefreshUpdateControls();
 
             if (fromP == null || toP == fromP) { toP.Visible = true; toP.Dock = DockStyle.Fill; toP.BringToFront(); return; }
@@ -868,6 +874,9 @@ namespace RobloxMultiHub
                 if (!bg && Store.Settings.ShowPresence && tickN % Math.Max(10, Store.Settings.PresenceSec) == 0) RefreshPresence();
                 if (tickN % Math.Max(10, Store.Settings.WatcherSec) == 0) RunWatcher();
                 if (tickN % 5 == 0) SchedulerTick();
+                if (jobRuns.Count > 0) AdvanceJobs();
+                if (tickN % 3 == 0) HistoryTick();
+                if (!bg && currentPage == "History" && tickN % 30 == 0) RefreshHistory();
                 if (!bg && currentPage == "Schedule" && tickN % 30 == 0) RefreshScheduleList();
                 if (Store.Settings.AntiAfk && (DateTime.Now - lastAntiAfk).TotalMinutes >= Math.Max(1, Store.Settings.AntiAfkMin)
                     && (macroForm == null || macroForm.IsDisposed || !macroForm.Busy)) RunAntiAfk();
@@ -965,6 +974,7 @@ namespace RobloxMultiHub
             FirstRun();
             if (Store.Settings.MultiInstance) MultiInstance.Start();
             StartupChecks();
+            if (Store.Prefs.TaskIds.Count > 0 || Store.Prefs.Schedules.Any(x => x.StartIfClosed)) SyncWindowsTasks();
             RefreshPresence();
             StartMemOnLaunch();
             DiscordBot.CommandRunner = RunBotCommand;
@@ -1061,6 +1071,8 @@ namespace RobloxMultiHub
                 return;
             }
             DisposeTray();
+            try { HistoryTick(); Keep(tracker.CloseAll(DateTime.Now, "MultiHub was closed")); }
+            catch (Exception ex) { Log.Error("history", ex); }
             try
             {
                 if (WindowState == FormWindowState.Normal)

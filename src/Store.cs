@@ -262,7 +262,7 @@ namespace RobloxMultiHub
             return b;
         }
 
-        static byte[] Encrypt(byte[] data, string password)
+        public static byte[] Encrypt(byte[] data, string password)
         {
             if (password == null)
             {
@@ -309,7 +309,7 @@ namespace RobloxMultiHub
             return result;
         }
 
-        static string Decrypt(byte[] raw, string password)
+        public static string Decrypt(byte[] raw, string password)
         {
             if (raw.Length < 2) throw new CryptographicException("empty");
             if (raw[0] == (byte)'D')

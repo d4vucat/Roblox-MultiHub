@@ -4,7 +4,7 @@
 ; Output: installer\Output\RobloxMultiHub-Setup.exe  (per-user, no admin needed).
 
 #define AppName "Roblox MultiHub"
-#define AppVersion "1.4.9-beta2"
+#define AppVersion "1.4.9-beta3"
 #define AppExe "RobloxMultiHub.exe"
 
 [Setup]
@@ -44,6 +44,9 @@ Name: "{userdesktop}\Roblox MultiHub"; Filename: "{app}\{#AppExe}"; IconFilename
 Type: files; Name: "{app}\RobloxMultiHub.exe.previous"
 Type: files; Name: "{app}\RobloxMultiHub.exe.old"
 Type: files; Name: "{app}\RobloxMultiHub.exe.new"
+
+[UninstallRun]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -Command ""Get-ScheduledTask -TaskPath '\RobloxMultiHub\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false"""; Flags: runhidden; RunOnceId: "RemoveTasks"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start Roblox MultiHub"; Flags: nowait postinstall skipifsilent

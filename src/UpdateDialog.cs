@@ -27,6 +27,7 @@ namespace RobloxMultiHub
                 Label info = Ui.Lbl(u.CanSelfUpdate
                     ? "Update now downloads the program, checks its SHA-256 and restarts. Restarting closes every Roblox window"
                         + (running > 0 ? " (" + running + " running now)." : ".")
+                    : u.MissingSignature ? "This release is not signed (yet), so it cannot be installed from here. Use the download page."
                     : "This release has no files that can be installed from here. Use the download page.", "muted");
                 info.AutoSize = false;
                 info.Size = new Size(568, 40);

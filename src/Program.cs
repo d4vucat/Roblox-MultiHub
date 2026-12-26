@@ -44,8 +44,11 @@ namespace RobloxMultiHub
             // Two copies of this app would fight over the Roblox lock, so only allow one.
             bool created;
             single = new Mutex(true, MutexName, out created);
+            // "--scheduled": opened by Windows Task Scheduler for a job. A copy that already runs needs no help.
+            bool scheduled = Array.IndexOf(args, "--scheduled") >= 0;
             if (!created)
             {
+                if (scheduled) return;
                 if (ShowRunningCopy()) return;
                 MessageBox.Show("Roblox MultiHub is already running. Look for it in your taskbar or tray.", "Roblox MultiHub", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -73,7 +76,7 @@ namespace RobloxMultiHub
             Theme.Set(Store.Settings.Theme != "Light");
             if (!Unlock()) return;
 
-            bool minimized = Array.IndexOf(args, "--minimized") >= 0;
+            bool minimized = scheduled || Array.IndexOf(args, "--minimized") >= 0;
             MainForm main = new MainForm(minimized);
             ListenForShow(main);
             Application.Run(main);
